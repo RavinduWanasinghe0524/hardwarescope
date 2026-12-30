@@ -1,95 +1,102 @@
 # Contributing to HardwareScope
 
-Thank you for your interest in contributing to **HardwareScope**. This guide explains our engineering principles, collector contract, testing expectations, and pull request workflow.
+Thank you for your interest in contributing to **HardwareScope**. HardwareScope is a **100% pure-Rust** native desktop hardware monitor built with **GPUI (`gpui 0.3.0`)** and **SQLite (`rusqlite`)**.
+
+This guide covers our engineering principles, collector contract, GPUI UI conventions, local verification commands, and pull request hygiene.
 
 ---
 
 ## Core Engineering Principles
 
-HardwareScope is built on **trustworthy, offline-first hardware observability**. Every contribution must uphold these rules:
+Every contribution must uphold these non-negotiable data-honesty and privacy rules:
 
 ### 1. Honest Missing-Data Rules
-- **Never substitute `0` for unavailable readings.** If a sensor cannot be read, return `None` (`null` in TypeScript) alongside an explicit `Availability` state:
-  - `Available` — reading succeeded and passed basic validation.
-  - `Unavailable` — sensor exists or is expected, but no valid sample was returned right now.
-  - `Unsupported` — hardware, OS, or driver does not expose this capability (e.g., battery on a desktop PC, SMART over an unsupported USB bridge).
+- **Never substitute `0` for unavailable readings.** If a sensor cannot be read, return `None` alongside an explicit `Availability` state in `src/models.rs`:
+  - `Available` — reading succeeded and passed validation.
+  - `Unavailable` — sensor is expected, but no valid sample was returned right now.
+  - `Unsupported` — hardware, OS, or driver does not expose this capability (e.g., battery on a desktop PC, SMART on a blocked USB bridge).
   - `PermissionRequired` — reading requires Administrator elevation or a privileged provider.
-  - `Error` — collector encountered a timeout or runtime failure.
-- Every reading must include its **unit**, **source**, and **timestamp (`timestamp_ms`)**.
+  - `Error` — collector timed out or encountered a runtime error.
+- Every `MetricReading` must carry its **unit**, **source**, and **timestamp (`timestamp_ms`)**.
+- UI formatters (`src/ui/components/formatters.rs`) must never render `None`, `NaN`, non-finite, or non-`Available` values as `"0%"`, `"0 °C"`, or `"0 W"`.
 
 ### 2. No Fabricated Predictions or Opaque Scores
-- **Storage health** must use the 4-state model: `Normal`, `Attention`, `Warning`, or `Unknown`, backed by concrete SMART/NVMe counter evidence. Never invent drive health percentages or estimated failure dates.
-- **Battery capacity health** is computed strictly as `(full_charge_capacity / design_capacity) * 100.0` only when both values are present and logically consistent. Flag inconsistent readings (e.g., `full > design`, zero capacity, impossible spikes) explicitly via `inconsistent_reading` and explanatory notes.
+- **Storage health** must use the 4-state `HealthStatus` model: `Normal`, `Attention`, `Warning`, or `Unknown`, backed by concrete SMART/NVMe counter evidence. Never invent drive health percentages or estimated failure dates.
+- **Battery capacity health** is computed strictly as `(full_charge_capacity / design_capacity) * 100.0` only when both values are present and consistent. Flag inconsistent firmware values (e.g., `full > design`, zero design capacity) explicitly via `inconsistent_reading = true` and an explanatory `note`.
 - **Correlation is not causation**: Insights may correlate high resource draw with battery discharge over a time window, but must never claim an application *caused* battery wear or hardware degradation.
 - **Power & energy integrity**: Only compute time-integrated energy when power units and sampling coverage are known. Always disclose overlapping power domains (e.g., total battery discharge vs. CPU/GPU package power).
 
 ### 3. Privacy & Offline-First Guarantee
-- Do not add telemetry, analytics, update-check phone-homes, or external API calls.
-- Exclude hardware **serial numbers** and **hostnames** by default from exported/shared reports (`ExportRedactionOptions`).
+- Do not add telemetry, analytics, update-check phone-homes, or outbound network calls.
+- Exclude hardware **serial numbers** (`exclude_serial_numbers: true`) and **hostnames** (`exclude_hostname: true`) by default in exported reports (`ExportRedactionOptions`).
 
 ### 4. Read-Only Scope for v1
-- HardwareScope v1 is strictly read-only. Do not add fan curve control, overclocking, voltage modification, or registry/firmware write operations.
+- HardwareScope v1 is strictly read-only. Do not add fan curve control, overclocking, voltage modification, or firmware write operations.
 
 ---
 
 ## Collector Contract
 
-All hardware collectors live in `src-tauri/src/providers/` and are coordinated by `src-tauri/src/monitoring/`.
+All hardware collectors live in `src/providers/` and are scheduled by `src/monitoring/scheduler.rs`.
 
 When adding or modifying a collector:
-1. **Declare Capabilities**: Expose a `CollectorCapability` describing what the collector provides, its source name, whether it is supported on the current machine, and whether elevation is required.
-2. **Respect Polling Intervals**: Match the polling cadence for your subsystem (CPU/RAM/throughput `2s`, GPU `5s`, Battery `15s`, Storage health `15m`, Inventory on startup/device change) and honor reduced polling when the app window is hidden.
-3. **Isolate Off the UI Thread**: Collectors must execute asynchronously off the UI/Tauri main thread with bounded timeouts.
-4. **Fail Gracefully**: A failing or slow collector must never block or crash other collectors. Record timeouts/failures in `degraded_collectors` and return explicit `Availability::Error` states.
-5. **Stay Non-Admin Safe**: Never assume Administrator privileges and never trigger a UAC elevation prompt during startup or normal polling.
-6. **Dynamic Optional Libraries**: Vendor libraries such as `nvml.dll` must be loaded dynamically at runtime and degrade cleanly on machines without that vendor's hardware.
+1. **Declare Capabilities**: Expose a `CollectorCapability` describing the subsystem (`ComponentType`), source name, support status, and whether elevation is required.
+2. **Respect Adaptive Polling**: Align with subsystem cadences (CPU/RAM/throughput `2s`, GPU `5s`, Battery `15s`, Storage health `15m`, Inventory on startup/device change) and honor 3x hidden-window throttling.
+3. **Isolate Off the UI Thread**: Collectors run asynchronously on the Tokio runtime with bounded timeouts — never block the GPUI render thread.
+4. **Fail Gracefully**: A slow or failing collector must never block other collectors. Record failures in `HardwareSnapshot.degraded_collectors` and emit explicit `Availability::Error` states.
+5. **Stay Non-Admin Safe**: Never assume Administrator privileges and never trigger a UAC prompt at launch or during polling.
+6. **Dynamic Vendor Libraries**: Libraries like `nvml.dll` must be loaded dynamically at runtime and degrade cleanly when absent.
 
 ---
 
-## Keeping Contracts in Sync
+## GPUI (`0.3.0`) UI Conventions
 
-Canonical data structures live in two mirrored files:
-- Rust backend: `src-tauri/src/models.rs`
-- TypeScript frontend: `src/types/hardware.ts`
+All native UI code lives under `src/ui/`:
+- `src/ui/theme.rs`: `ThemePalette` (`Copy`) with `Rgba` tokens for Dark and Light themes plus semantic `health_colors`, `severity_colors`, and `availability_colors` helpers. Always pair status dots with clear text labels.
+- `src/ui/state.rs`: `NavRoute`, `SharedBackend` (pure-Rust bridge to `Database` and `MonitoringRuntime`), and `UiState`.
+- `src/ui/components/`: Reusable GPU-rendered formatters, badges, progress bars, metric cards, telemetry charts (with explicit null gaps for unavailable points), and export preview modal.
+- `src/ui/pages/`: The 10 dashboard pages dispatched by `render_active_page(...)`.
+- `src/ui/widget.rs`: Compact floating mini widget (`WindowKind::Floating`).
 
-Whenever you change a struct, enum variant, Tauri command signature, or event payload:
-1. Update both `src-tauri/src/models.rs` and `src/types/hardware.ts` in the same PR.
-2. Update IPC wrappers and browser-preview mock data in `src/lib/tauri.ts`.
-3. Update `docs/HARDWARE_SUPPORT.md` and `docs/ARCHITECTURE.md` if new sensors, providers, or IPC commands are introduced.
+When editing GPUI views:
+- Always attach `.id("unique-id")` or `.id(("prefix", idx))` before `.on_click(...)`, `.overflow_y_scroll()`, or tooltips (`StatefulInteractiveElement`).
+- Use `cx.listener(move |this, _ev, _window, cx| { ...; cx.notify(); })` with `move` closures so captured state is `'static`.
+- Keep heavy I/O and hardware polling off the render loop — trigger refreshes asynchronously via `backend.trigger_refresh_async()` and let the background snapshot revision timer call `cx.notify()`.
+- Always use the formatters in `src/ui/components/formatters.rs` to preserve missing-data honesty across every page and widget.
 
 ---
 
 ## Local Verification & Testing
 
-Before opening a pull request, run all frontend and backend checks locally:
+Run the full Rust verification suite before opening a pull request:
 
-```bash
-# Frontend
-npm run typecheck
-npm test
-npm run build
-
-# Rust backend
-cd src-tauri
+```powershell
 cargo fmt --check
 cargo check --all-targets
 cargo test
 ```
 
+For release-mode verification:
+
+```powershell
+cargo build --release
+```
+
 ### What Tests Should Cover
-Because real hardware varies widely across developer machines and CI runners, write deterministic unit tests using fixtures/mocks for:
-- **Missing or absent hardware**: Desktop systems without batteries, systems without NVIDIA GPUs, drives without SMART access.
-- **Data honesty**: Confirm unavailable readings stay `None`/`null` (never coerced to `0`), and inconsistent battery capacities set `inconsistent_reading = true`.
-- **Unit conversions**: Bytes/MB/GB, mWh/W, percentage bounds, and time-interval deltas.
-- **Rules engine & cooldowns**: Confirm sustained thresholds trigger after the required window, respect cooldowns, and separate `Workload` insights from `HardwareHealth` alerts.
-- **SQLite retention & pruning**: Verify raw -> 1-minute -> 1-hour aggregation and pruning behavior.
+Because physical hardware varies widely across developer machines and CI runners, write deterministic tests using fixtures/mocks covering:
+- **Missing or absent hardware**: Desktop systems without batteries, non-NVIDIA GPUs, drives without SMART access.
+- **Data honesty**: Confirm unavailable readings stay `None` (never coerced to `0`) and inconsistent battery readings set `inconsistent_reading = true`.
+- **Unit conversions**: Bytes/MB/GB, mWh/W, percentage bounds, and interval deltas.
+- **Rules engine & cooldowns**: Confirm sustained threshold windows, mid-window dips resetting duration, cooldown suppression, and strict `Workload` vs. `HardwareHealth` separation.
+- **SQLite retention & pruning**: Verify raw -> 1-minute -> 1-hour rollups, pruning, and clean WAL checkpoint on shutdown.
 - **Export redaction**: Verify serial numbers and hostnames are stripped by default in CSV, JSON, and HTML outputs.
 
 ---
 
 ## Pull Request Hygiene
 
-- **Keep PRs focused**: One logical feature, provider, or bug fix per PR.
-- **Explain hardware testing**: In your PR description, list the Windows version, CPU/GPU/storage setup, and privilege level (standard user vs. Administrator) used to test your changes.
-- **No generated artifacts**: Do not commit `node_modules/`, `dist/`, `src-tauri/target/`, or local `.db`/`.sqlite` files.
-- **CI must be green**: All checks in `.github/workflows/ci.yml` (`typecheck`, `test`, `build`, `cargo fmt --check`, `cargo check`, `cargo test`) must pass before merge.
+- **Keep PRs focused**: One logical feature, provider, UI page, or bug fix per PR.
+- **Document hardware testing**: Note the Windows version, CPU/GPU/storage configuration, and user privilege level (standard user vs. Administrator) used for manual checks.
+- **Update docs when contracts change**: Update `docs/HARDWARE_SUPPORT.md` or `docs/ARCHITECTURE.md` whenever adding new sensors, providers, or schema changes.
+- **No build artifacts**: Never commit `target/` or local `.db`/`.db-wal`/`.db-shm` files.
+- **CI must be green**: All checks in `.github/workflows/ci.yml` (`cargo fmt --check`, `cargo check --all-targets`, `cargo test`, `cargo build --release`) must pass before merge.
