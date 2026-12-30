@@ -11,60 +11,79 @@ permissions:
 
 jobs:
   release-windows:
-    name: Build Windows Installers (Tauri 2)
+    name: Package Windows Release (Pure-Rust GPUI)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust build artifacts
+      - name: Cache Cargo dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Run frontend typecheck and tests
-        run: |
-          npm run typecheck
-          npm test
-
-      - name: Build frontend assets
-        run: npm run build
-
-      - name: Run Rust unit tests
-        working-directory: src-tauri
+      - name: Run unit and integration tests
         run: cargo test
 
-      - name: Build and release Windows installers (NSIS & MSI)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package release archive and SHA-256 checksum
+        id: package
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME) {
+            $env:GITHUB_REF_NAME
+          } else {
+            "dev-$($env:GITHUB_SHA.Substring(0, 7))"
+          }
+          $archiveName = "hardwarescope-$version-windows-x86_64.zip"
+          $checksumName = "$archiveName.sha256"
+          $stageDir = Join-Path $env:RUNNER_TEMP "hardwarescope-stage"
+
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item -Path "target/release/hardwarescope.exe" -Destination $stageDir
+          Copy-Item -Path "README.md" -Destination $stageDir
+          Copy-Item -Path "LICENSE" -Destination $stageDir
+
+          Compress-Archive -Path "$stageDir\*" -DestinationPath $archiveName -Force
+          $hash = (Get-FileHash -Path $archiveName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path $checksumName -Value "$hash  $archiveName" -NoNewline
+
+          "archive_name=$archiveName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "checksum_name=$checksumName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Upload workflow build artifact
+        uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: "HardwareScope v__VERSION__"
-          releaseBody: |
-            ## HardwareScope v__VERSION__
+          name: ${{ steps.package.outputs.archive_name }}
+          path: |
+            ${{ steps.package.outputs.archive_name }}
+            ${{ steps.package.outputs.checksum_name }}
 
-            Understand your hardware at a glance — offline-first, account-free Windows desktop hardware monitor.
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: HardwareScope ${{ steps.package.outputs.version }}
+          draft: true
+          prerelease: false
+          files: |
+            ${{ steps.package.outputs.archive_name }}
+            ${{ steps.package.outputs.checksum_name }}
+          body: |
+            ## HardwareScope ${{ steps.package.outputs.version }}
 
-            ### Downloads (Windows x64)
-            - **NSIS Installer (`*-setup.exe`)**: Recommended installer for Windows 10/11.
-            - **MSI Installer (`*.msi`)**: Windows Installer package for enterprise/scripted deployments.
+            Understand your hardware at a glance — 100% pure-Rust, offline-first, GPU-accelerated (GPUI) Windows desktop hardware monitor.
+
+            ### Downloads (Windows x86_64)
+            - **`${{ steps.package.outputs.archive_name }}`**: Portable archive containing standalone `hardwarescope.exe`, `README.md`, and `LICENSE` (no WebView2, Node.js, or external runtime required).
+            - **`${{ steps.package.outputs.checksum_name }}`**: SHA-256 checksum for archive verification.
 
             ### Highlights
-            - Runs cleanly under standard (non-Administrator) Windows user accounts.
+            - Single native GPU-accelerated Rust binary (`gpui 0.3.0`, Direct3D 11 + DirectWrite).
+            - Runs cleanly under standard (non-Administrator) Windows user accounts; opt-in per-user startup via `HKCU\...\Run`.
             - Offline-first with zero telemetry; serial numbers and hostnames excluded from exported reports by default.
-            - See `docs/HARDWARE_SUPPORT.md` for hardware/provider coverage and `docs/ACCEPTANCE_CHECKLIST.md` for release criteria.
-          releaseDraft: true
-          prerelease: false
+            - See `docs/HARDWARE_SUPPORT.md` and `docs/ACCEPTANCE_CHECKLIST.md` for full coverage and verification criteria.

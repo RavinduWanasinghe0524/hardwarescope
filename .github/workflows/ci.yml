@@ -15,33 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: Frontend (TypeScript & Vitest)
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Run unit tests
-        run: npm test
-
-      - name: Build frontend bundle
-        run: npm run build
-
-  rust-backend:
-    name: Rust Backend (Tauri 2)
+  rust-windows:
+    name: Pure-Rust GPUI (Windows x64)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -52,27 +27,17 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Cache Rust build artifacts
+      - name: Cache Cargo dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-
-      - name: Ensure frontend dist placeholder exists for Tauri context macro
-        shell: pwsh
-        run: |
-          if (-not (Test-Path -Path "dist")) {
-            New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-            Set-Content -Path "dist/index.html" -Value "<!doctype html><html><body></body></html>"
-          }
 
       - name: Check formatting
-        working-directory: src-tauri
         run: cargo fmt --check
 
-      - name: Cargo check
-        working-directory: src-tauri
+      - name: Cargo check (all targets)
         run: cargo check --all-targets
 
-      - name: Run Rust tests
-        working-directory: src-tauri
+      - name: Run unit and integration tests
         run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release
