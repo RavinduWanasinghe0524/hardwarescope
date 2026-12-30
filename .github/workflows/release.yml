@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build Windows Installers (Tauri 2)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend typecheck and tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build and release Windows installers (NSIS & MSI)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "HardwareScope v__VERSION__"
+          releaseBody: |
+            ## HardwareScope v__VERSION__
+
+            Understand your hardware at a glance — offline-first, account-free Windows desktop hardware monitor.
+
+            ### Downloads (Windows x64)
+            - **NSIS Installer (`*-setup.exe`)**: Recommended installer for Windows 10/11.
+            - **MSI Installer (`*.msi`)**: Windows Installer package for enterprise/scripted deployments.
+
+            ### Highlights
+            - Runs cleanly under standard (non-Administrator) Windows user accounts.
+            - Offline-first with zero telemetry; serial numbers and hostnames excluded from exported reports by default.
+            - See `docs/HARDWARE_SUPPORT.md` for hardware/provider coverage and `docs/ACCEPTANCE_CHECKLIST.md` for release criteria.
+          releaseDraft: true
+          prerelease: false
