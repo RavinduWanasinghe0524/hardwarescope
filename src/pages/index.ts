@@ -1,0 +1,10 @@
+export { OverviewPage } from "./OverviewPage";
+export { CpuPage } from "./CpuPage";
+export { GpuPage } from "./GpuPage";
+export { RamPage } from "./RamPage";
+export { StoragePage } from "./StoragePage";
+export { BatteryPage } from "./BatteryPage";
+export { SensorsPage } from "./SensorsPage";
+export { ExplainPage } from "./ExplainPage";
+export { TimelinePage } from "./TimelinePage";
+export { SettingsPage } from "./SettingsPage";
