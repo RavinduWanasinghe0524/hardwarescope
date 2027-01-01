@@ -519,18 +519,23 @@ fn collect_platform_battery(ts: i64) -> BatterySnapshot {
         MetricReading::available(w, "W", ts, SOURCE_WIN32_IOCTL)
     } else {
         let note = match charging_state {
-            ChargingState::Charging => "Battery is currently charging on AC power.",
+            ChargingState::Charging => match ioctl_data.charge_rate_w {
+                Some(cw) => {
+                    format!("Charging on AC power at {cw:.1} W; battery is not discharging.")
+                }
+                None => "Battery is currently charging on AC power.".to_string(),
+            },
             ChargingState::Full | ChargingState::Idle => {
-                "System is on AC power; battery is not discharging."
+                "System is on AC power; battery is not discharging.".to_string()
             }
-            _ => "Instantaneous discharge rate was not reported by battery firmware.",
+            _ => "Instantaneous discharge rate was not reported by battery firmware.".to_string(),
         };
         MetricReading::unavailable(
             "W",
             ts,
             SOURCE_WIN32_IOCTL,
             Availability::Unavailable,
-            Some(note.to_string()),
+            Some(note),
         )
     };
 
@@ -582,6 +587,7 @@ struct BatteryIoctlSummary {
     full_mwh: Option<f64>,
     remaining_mwh: Option<f64>,
     discharge_rate_w: Option<f64>,
+    charge_rate_w: Option<f64>,
     cycle_count: Option<u32>,
     combined_power_state: Option<u32>,
     relative_units_only: bool,
@@ -727,6 +733,8 @@ fn query_windows_battery_ioctls() -> BatteryIoctlSummary {
     let mut has_remaining = false;
     let mut total_discharge_w: f64 = 0.0;
     let mut has_discharge = false;
+    let mut total_charge_w: f64 = 0.0;
+    let mut has_charge = false;
     let mut max_cycles: Option<u32> = None;
     let mut combined_ps: u32 = 0;
     let mut has_ps = false;
@@ -866,6 +874,9 @@ fn query_windows_battery_ioctls() -> BatteryIoctlSummary {
             if let Some(w) = convert_battery_rate_to_discharge_w(status.Rate, is_discharging) {
                 total_discharge_w += w;
                 has_discharge = true;
+            } else if !is_discharging && status.Rate > 0 && status.Rate != i32::MIN {
+                total_charge_w += (status.Rate as f64) / 1000.0;
+                has_charge = true;
             }
         }
     }
@@ -882,6 +893,9 @@ fn query_windows_battery_ioctls() -> BatteryIoctlSummary {
     }
     if has_discharge {
         summary.discharge_rate_w = Some((total_discharge_w * 100.0).round() / 100.0);
+    }
+    if has_charge {
+        summary.charge_rate_w = Some((total_charge_w * 100.0).round() / 100.0);
     }
     summary.cycle_count = max_cycles;
     if has_ps {

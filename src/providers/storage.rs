@@ -735,82 +735,139 @@ fn query_nvme_health_log(
     let header_size = 8usize;
     let payload_len = 512usize;
     let total_size = header_size + proto_size + payload_len;
+    let mut saw_access_denied: Option<windows::core::Error> = None;
 
+    // Windows inbox `stornvme.sys` commonly expects SubValue = 0 (or 1) for Log Page 0x02,
+    // while some controllers accept 0xFFFF_FFFF (all namespaces). Try all three in order.
     for prop_id in [
         StorageAdapterProtocolSpecificProperty,
         StorageDeviceProtocolSpecificProperty,
     ] {
-        let mut buf = vec![0u8; total_size];
-        // Write PropertyId and QueryType (little-endian i32s)
-        buf[0..4].copy_from_slice(&prop_id.0.to_le_bytes());
-        buf[4..8].copy_from_slice(&PropertyStandardQuery.0.to_le_bytes());
+        for sub_value in [0u32, 1u32, 0xFFFF_FFFFu32] {
+            let mut buf = vec![0u8; total_size];
+            buf[0..4].copy_from_slice(&prop_id.0.to_le_bytes());
+            buf[4..8].copy_from_slice(&PropertyStandardQuery.0.to_le_bytes());
 
-        let proto = STORAGE_PROTOCOL_SPECIFIC_DATA {
-            // ProtocolTypeNvme = 3
-            ProtocolType: STORAGE_PROTOCOL_TYPE(3),
-            // NVMeDataTypeLogPage = 2
-            DataType: 2,
-            // NVME_LOG_PAGE_HEALTH_INFO = 0x02
-            ProtocolDataRequestValue: 0x02,
-            // All namespaces = 0xFFFF_FFFF
-            ProtocolDataRequestSubValue: 0xFFFF_FFFF,
-            ProtocolDataOffset: proto_size as u32,
-            ProtocolDataLength: payload_len as u32,
-            ..Default::default()
-        };
+            let proto = STORAGE_PROTOCOL_SPECIFIC_DATA {
+                // ProtocolTypeNvme = 3
+                ProtocolType: STORAGE_PROTOCOL_TYPE(3),
+                // NVMeDataTypeLogPage = 2
+                DataType: 2,
+                // NVME_LOG_PAGE_HEALTH_INFO = 0x02
+                ProtocolDataRequestValue: 0x02,
+                ProtocolDataRequestSubValue: sub_value,
+                ProtocolDataOffset: proto_size as u32,
+                ProtocolDataLength: payload_len as u32,
+                ..Default::default()
+            };
 
-        // SAFETY: `buf` has at least `header_size + proto_size` bytes allocated.
-        unsafe {
-            std::ptr::write_unaligned(
-                buf.as_mut_ptr().add(header_size) as *mut STORAGE_PROTOCOL_SPECIFIC_DATA,
-                proto,
-            );
-        }
+            // SAFETY: `buf` has at least `header_size + proto_size` bytes allocated.
+            unsafe {
+                std::ptr::write_unaligned(
+                    buf.as_mut_ptr().add(header_size) as *mut STORAGE_PROTOCOL_SPECIFIC_DATA,
+                    proto,
+                );
+            }
 
-        let mut bytes_returned: u32 = 0;
-        let res = unsafe {
-            DeviceIoControl(
-                handle.0,
-                IOCTL_STORAGE_QUERY_PROPERTY,
-                Some(buf.as_ptr() as *const c_void),
-                buf.len() as u32,
-                Some(buf.as_mut_ptr() as *mut c_void),
-                buf.len() as u32,
-                Some(&mut bytes_returned),
-                None,
-            )
-        };
+            let mut bytes_returned: u32 = 0;
+            let res = unsafe {
+                DeviceIoControl(
+                    handle.0,
+                    IOCTL_STORAGE_QUERY_PROPERTY,
+                    Some(buf.as_ptr() as *const c_void),
+                    buf.len() as u32,
+                    Some(buf.as_mut_ptr() as *mut c_void),
+                    buf.len() as u32,
+                    Some(&mut bytes_returned),
+                    None,
+                )
+            };
 
-        match res {
-            Ok(()) => {
-                let min_desc = std::mem::size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>();
-                if (bytes_returned as usize) < min_desc {
-                    continue;
-                }
-                // SAFETY: `bytes_returned >= size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>()`.
-                let out_desc: STORAGE_PROTOCOL_DATA_DESCRIPTOR = unsafe {
-                    std::ptr::read_unaligned(buf.as_ptr() as *const STORAGE_PROTOCOL_DATA_DESCRIPTOR)
-                };
-                let data_offset =
-                    header_size + (out_desc.ProtocolSpecificData.ProtocolDataOffset as usize);
-                let data_len = out_desc.ProtocolSpecificData.ProtocolDataLength as usize;
-                if data_offset + data_len <= buf.len() && data_len >= 176 {
-                    if let Some(parsed) =
-                        parse_nvme_health_log(&buf[data_offset..data_offset + data_len])
-                    {
-                        return Ok(Some(parsed));
+            match res {
+                Ok(()) => {
+                    let min_desc = std::mem::size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>();
+                    if (bytes_returned as usize) < min_desc {
+                        continue;
+                    }
+                    // SAFETY: `bytes_returned >= size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>()`.
+                    let out_desc: STORAGE_PROTOCOL_DATA_DESCRIPTOR = unsafe {
+                        std::ptr::read_unaligned(
+                            buf.as_ptr() as *const STORAGE_PROTOCOL_DATA_DESCRIPTOR
+                        )
+                    };
+                    let data_offset =
+                        header_size + (out_desc.ProtocolSpecificData.ProtocolDataOffset as usize);
+                    let data_len = out_desc.ProtocolSpecificData.ProtocolDataLength as usize;
+                    if data_offset + data_len <= buf.len() && data_len >= 176 {
+                        if let Some(parsed) =
+                            parse_nvme_health_log(&buf[data_offset..data_offset + data_len])
+                        {
+                            return Ok(Some(parsed));
+                        }
                     }
                 }
-            }
-            Err(err) => {
-                if is_access_denied(&err) {
-                    return Err(err);
+                Err(err) => {
+                    if is_access_denied(&err) {
+                        saw_access_denied = Some(err);
+                    }
                 }
             }
         }
     }
 
-    Ok(None)
+    if let Some(err) = saw_access_denied {
+        Err(err)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Queries standard Win32 `StorageDeviceTemperatureProperty` (52) / `StorageAdapterTemperatureProperty` (51)
+/// via `IOCTL_STORAGE_QUERY_PROPERTY`. Works without Administrator privileges on Windows 10/11 drives.
+#[cfg(windows)]
+fn query_storage_temperature_property(handle: &SafeHandle) -> Option<f64> {
+    use std::ffi::c_void;
+    use windows::Win32::System::Ioctl::{
+        PropertyStandardQuery, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_ID,
+        STORAGE_PROPERTY_QUERY,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    // StorageDeviceTemperatureProperty = 52, StorageAdapterTemperatureProperty = 51
+    for prop_id in [52i32, 51i32] {
+        let query = STORAGE_PROPERTY_QUERY {
+            PropertyId: STORAGE_PROPERTY_ID(prop_id),
+            QueryType: PropertyStandardQuery,
+            ..Default::default()
+        };
+        let mut out_buf = [0u8; 512];
+        let mut bytes_returned: u32 = 0;
+        let ok = unsafe {
+            DeviceIoControl(
+                handle.0,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                Some(&query as *const STORAGE_PROPERTY_QUERY as *const c_void),
+                std::mem::size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+                Some(out_buf.as_mut_ptr() as *mut c_void),
+                out_buf.len() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        };
+        // STORAGE_TEMPERATURE_DATA_DESCRIPTOR: InfoCount (u16 @ 12..14), TemperatureInfo[0] starts @ 24,
+        // where TemperatureInfo.Temperature is i16 @ offset +2 (byte 26..28).
+        if ok.is_ok() && bytes_returned >= 28 {
+            let info_count = u16::from_le_bytes([out_buf[12], out_buf[13]]);
+            if info_count > 0 {
+                let temp_c = i16::from_le_bytes([out_buf[26], out_buf[27]]) as f64;
+                if (-40.0..=150.0).contains(&temp_c) && temp_c != 0.0 {
+                    return Some(temp_c);
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[cfg(windows)]
@@ -852,29 +909,20 @@ fn probe_drive_health(path: &str, is_nvme: bool, ts: i64) -> CachedDriveHealth {
 
     let mut inputs = DriveHealthInputs::default();
 
-    // Try GENERIC_READ first (required by some controllers for SMART/NVMe logs), then fall back to 0.
-    let (handle_opt, open_denied) = match open_device_handle(path, GENERIC_READ.0) {
-        Ok(h) => (Some(h), false),
-        Err(err) if is_access_denied(&err) => match open_device_handle(path, 0) {
-            Ok(h) => (Some(h), true),
-            Err(_) => (None, true),
-        },
-        Err(_) => (open_device_handle(path, 0).ok(), false),
-    };
+    // Open with access = 0 first: `IOCTL_STORAGE_QUERY_PROPERTY` (NVMe SMART/Health Log and
+    // StorageDeviceTemperatureProperty) works WITHOUT Administrator privileges on Windows 10/11.
+    let zero_handle = open_device_handle(path, 0).ok();
+    let mut read_handle: Option<SafeHandle> = None;
+    let mut ioctl_denied = false;
 
     let mut nvme_log: Option<NvmeHealthLog> = None;
-    let mut ioctl_denied = open_denied;
+    let mut temp_fallback_c: Option<f64> = None;
 
-    if let Some(ref handle) = handle_opt {
-        if is_nvme {
+    if is_nvme {
+        if let Some(ref handle) = zero_handle {
             match query_nvme_health_log(handle) {
                 Ok(Some(log)) => {
-                    inputs.nvme_critical_warning = Some(log.critical_warning);
-                    inputs.temperature_c = log.temperature_c;
-                    inputs.wear_pct = Some(log.wear_pct);
-                    inputs.error_count = Some(log.media_errors);
                     nvme_log = Some(log);
-                    ioctl_denied = false;
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -883,7 +931,58 @@ fn probe_drive_health(path: &str, is_nvme: bool, ts: i64) -> CachedDriveHealth {
             }
         }
 
+        // If access=0 failed or returned None, try GENERIC_READ as a fallback.
         if nvme_log.is_none() {
+            match open_device_handle(path, GENERIC_READ.0) {
+                Ok(h) => {
+                    match query_nvme_health_log(&h) {
+                        Ok(Some(log)) => {
+                            nvme_log = Some(log);
+                            ioctl_denied = false;
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            ioctl_denied = true;
+                        }
+                    }
+                    read_handle = Some(h);
+                }
+                Err(err) if is_access_denied(&err) => {
+                    ioctl_denied = true;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    if let Some(ref log) = nvme_log {
+        inputs.nvme_critical_warning = Some(log.critical_warning);
+        inputs.temperature_c = log.temperature_c;
+        inputs.wear_pct = Some(log.wear_pct);
+        inputs.error_count = Some(log.media_errors);
+        ioctl_denied = false;
+    }
+
+    // Fallback temperature via StorageDeviceTemperatureProperty (no admin required) if NVMe log
+    // didn't yield a temperature.
+    if inputs.temperature_c.is_none() {
+        if let Some(ref handle) = zero_handle {
+            temp_fallback_c = query_storage_temperature_property(handle);
+            inputs.temperature_c = temp_fallback_c;
+        }
+    }
+
+    // For non-NVMe drives (or if NVMe log was unavailable), try IOCTL_STORAGE_PREDICT_FAILURE.
+    if nvme_log.is_none() {
+        if read_handle.is_none() {
+            match open_device_handle(path, GENERIC_READ.0) {
+                Ok(h) => read_handle = Some(h),
+                Err(err) if is_access_denied(&err) => ioctl_denied = true,
+                Err(_) => {}
+            }
+        }
+        let target_handle = read_handle.as_ref().or(zero_handle.as_ref());
+        if let Some(handle) = target_handle {
             match query_predict_failure(handle) {
                 Ok(Some(pred)) => {
                     inputs.predict_failure = Some(pred);
@@ -911,7 +1010,11 @@ fn probe_drive_health(path: &str, is_nvme: bool, ts: i64) -> CachedDriveHealth {
         "Counter not exposed by this drive or storage controller.".to_string()
     });
 
-    let temperature_c = match nvme_log.as_ref().and_then(|l| l.temperature_c) {
+    let temperature_c = match nvme_log
+        .as_ref()
+        .and_then(|l| l.temperature_c)
+        .or(temp_fallback_c)
+    {
         Some(t) => MetricReading::available(t, "°C", ts, SOURCE_WIN32_STORAGE),
         None => MetricReading::unavailable(
             "°C",

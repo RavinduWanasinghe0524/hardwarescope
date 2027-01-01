@@ -1,4 +1,8 @@
-//! Crisp Dark & Light color palettes and semantic status colors for HardwareScope GPUI views.
+//! Refined neutral Dark & Light palettes and semantic status colors for HardwareScope GPUI views.
+//!
+//! Designed around a calm, high-contrast native hardware-instrument aesthetic
+//! (neutral obsidian/zinc in Dark, crisp alabaster/stone in Light) with cobalt blue
+//! primary accents and restrained semantic colors reserved strictly for telemetry.
 
 use gpui::{rgb, rgba, Rgba};
 
@@ -24,7 +28,7 @@ pub struct ThemePalette {
     pub text_secondary: Rgba,
     pub text_muted: Rgba,
     pub text_on_accent: Rgba,
-    // Brand accent (Teal)
+    // Primary accent (Cobalt / Steel Blue)
     pub accent: Rgba,
     pub accent_hover: Rgba,
     pub accent_subtle: Rgba,
@@ -34,7 +38,7 @@ pub struct ThemePalette {
     pub chart_gpu: Rgba,
     pub chart_storage: Rgba,
     pub chart_battery: Rgba,
-    // Semantic status (fg + soft bg)
+    // Semantic status (fg + quiet soft bg)
     pub status_normal: Rgba,
     pub status_normal_bg: Rgba,
     pub status_attention: Rgba,
@@ -50,83 +54,83 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
-    /// Deep slate dark theme with `#14b8a6` teal accent.
+    /// Neutral obsidian/zinc dark theme with crisp `#3b82f6` cobalt blue accent.
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            bg_app: rgb(0x0b1120),
-            bg_sidebar: rgb(0x0f172a),
-            bg_surface: rgb(0x111c33),
-            bg_surface_alt: rgb(0x16223b),
-            bg_hover: rgb(0x1e2d4d),
-            bg_active: rgba(0x14b8a626),
-            bg_overlay: rgba(0x020617cc),
-            border: rgb(0x1e293b),
-            border_strong: rgb(0x334155),
-            text_primary: rgb(0xf1f5f9),
-            text_secondary: rgb(0x94a3b8),
-            text_muted: rgb(0x64748b),
-            text_on_accent: rgb(0x042f2e),
-            accent: rgb(0x14b8a6),
-            accent_hover: rgb(0x2dd4bf),
-            accent_subtle: rgba(0x14b8a624),
-            chart_cpu: rgb(0x14b8a6),
-            chart_ram: rgb(0x38bdf8),
-            chart_gpu: rgb(0xa78bfa),
-            chart_storage: rgb(0xf59e0b),
-            chart_battery: rgb(0x34d399),
-            status_normal: rgb(0x34d399),
-            status_normal_bg: rgba(0x10b98126),
-            status_attention: rgb(0xfbbf24),
-            status_attention_bg: rgba(0xf59e0b26),
-            status_warning: rgb(0xf87171),
-            status_warning_bg: rgba(0xef444426),
-            status_critical: rgb(0xfb7185),
-            status_critical_bg: rgba(0xf43f5e33),
-            status_unknown: rgb(0x94a3b8),
-            status_unknown_bg: rgba(0x64748b26),
+            bg_app: rgb(0x0d0e11),
+            bg_sidebar: rgb(0x121418),
+            bg_surface: rgb(0x181a20),
+            bg_surface_alt: rgb(0x1d2028),
+            bg_hover: rgb(0x20232b),
+            bg_active: rgba(0x3b82f61f),
+            bg_overlay: rgba(0x06070acc),
+            border: rgb(0x272b35),
+            border_strong: rgb(0x353b48),
+            text_primary: rgb(0xf3f4f6),
+            text_secondary: rgb(0x9ca3af),
+            text_muted: rgb(0x6b7280),
+            text_on_accent: rgb(0xffffff),
+            accent: rgb(0x3b82f6),
+            accent_hover: rgb(0x60a5fa),
+            accent_subtle: rgba(0x3b82f61c),
+            chart_cpu: rgb(0x3b82f6),
+            chart_ram: rgb(0xa855f7),
+            chart_gpu: rgb(0x6366f1),
+            chart_storage: rgb(0x0ea5e9),
+            chart_battery: rgb(0x10b981),
+            status_normal: rgb(0x22c55e),
+            status_normal_bg: rgba(0x22c55e1a),
+            status_attention: rgb(0xf59e0b),
+            status_attention_bg: rgba(0xf59e0b1a),
+            status_warning: rgb(0xef4444),
+            status_warning_bg: rgba(0xef44441a),
+            status_critical: rgb(0xf43f5e),
+            status_critical_bg: rgba(0xf43f5e24),
+            status_unknown: rgb(0x6b7280),
+            status_unknown_bg: rgba(0x6b72801c),
             status_info: rgb(0x38bdf8),
-            status_info_bg: rgba(0x0ea5e926),
+            status_info_bg: rgba(0x38bdf81a),
         }
     }
 
-    /// Crisp alabaster light theme with `#0d9488` teal accent.
+    /// Clean native alabaster/stone light theme with crisp `#2563eb` cobalt accent.
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            bg_app: rgb(0xf8fafc),
-            bg_sidebar: rgb(0xf1f5f9),
+            bg_app: rgb(0xf4f5f7),
+            bg_sidebar: rgb(0xeceef2),
             bg_surface: rgb(0xffffff),
-            bg_surface_alt: rgb(0xf1f5f9),
-            bg_hover: rgb(0xe2e8f0),
-            bg_active: rgba(0x0d94881f),
-            bg_overlay: rgba(0x0f172a80),
-            border: rgb(0xe2e8f0),
-            border_strong: rgb(0xcbd5e1),
-            text_primary: rgb(0x0f172a),
-            text_secondary: rgb(0x475569),
-            text_muted: rgb(0x64748b),
+            bg_surface_alt: rgb(0xf3f4f6),
+            bg_hover: rgb(0xe5e7eb),
+            bg_active: rgba(0x2563eb14),
+            bg_overlay: rgba(0x0d0e1173),
+            border: rgb(0xe2e5eb),
+            border_strong: rgb(0xcbd1dc),
+            text_primary: rgb(0x111827),
+            text_secondary: rgb(0x4b5563),
+            text_muted: rgb(0x6b7280),
             text_on_accent: rgb(0xffffff),
-            accent: rgb(0x0d9488),
-            accent_hover: rgb(0x0f766e),
-            accent_subtle: rgba(0x0d94881a),
-            chart_cpu: rgb(0x0d9488),
-            chart_ram: rgb(0x0284c7),
-            chart_gpu: rgb(0x7c3aed),
-            chart_storage: rgb(0xd97706),
+            accent: rgb(0x2563eb),
+            accent_hover: rgb(0x1d4ed8),
+            accent_subtle: rgba(0x2563eb14),
+            chart_cpu: rgb(0x2563eb),
+            chart_ram: rgb(0x9333ea),
+            chart_gpu: rgb(0x4f46e5),
+            chart_storage: rgb(0x0284c7),
             chart_battery: rgb(0x059669),
-            status_normal: rgb(0x059669),
-            status_normal_bg: rgba(0x10b9811f),
-            status_attention: rgb(0xb45309),
-            status_attention_bg: rgba(0xf59e0b24),
+            status_normal: rgb(0x16a34a),
+            status_normal_bg: rgba(0x16a34a14),
+            status_attention: rgb(0xd97706),
+            status_attention_bg: rgba(0xd9770618),
             status_warning: rgb(0xdc2626),
-            status_warning_bg: rgba(0xef44441f),
-            status_critical: rgb(0xbe123c),
-            status_critical_bg: rgba(0xf43f5e24),
-            status_unknown: rgb(0x64748b),
-            status_unknown_bg: rgba(0x64748b1c),
+            status_warning_bg: rgba(0xdc262614),
+            status_critical: rgb(0xe11d48),
+            status_critical_bg: rgba(0xe11d481a),
+            status_unknown: rgb(0x6b7280),
+            status_unknown_bg: rgba(0x6b728014),
             status_info: rgb(0x0284c7),
-            status_info_bg: rgba(0x0ea5e91f),
+            status_info_bg: rgba(0x0284c714),
         }
     }
 

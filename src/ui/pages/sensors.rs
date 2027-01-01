@@ -1,14 +1,14 @@
-//! Sensors & Hardware Capability Matrix page: read-only notice, category filter pills,
-//! sensor readings table, and complete collector capability matrix.
+//! Sensors & Hardware Capability Matrix page: segmented category filters, clean sensor table,
+//! complete collector capability matrix, and quiet read-only telemetry footnote.
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
 use crate::models::{Availability, ComponentType, SensorCategory};
 use crate::ui::app::HardwareScopeApp;
-use crate::ui::components::{
-    availability_pill, format_relative_time, info_banner, section_header, unavailable_label,
+use crate::ui::components::{availability_pill, format_relative_time, unavailable_label};
+use crate::ui::pages::{
+    card, loading_placeholder, micro_heading, pill_button, quiet_footnote, segmented_track,
 };
-use crate::ui::pages::{card, loading_placeholder, pill_button};
 
 fn category_label(cat: SensorCategory) -> &'static str {
     match cat {
@@ -58,31 +58,9 @@ pub fn render(
     let theme = app.theme;
     let active_cat = app.ui.sensor_category_filter;
     let Some(snap) = app.snapshot.clone() else {
-        return loading_placeholder("Sensors & Hardware Capabilities", &theme);
+        return loading_placeholder("Sensors & Capabilities", &theme);
     };
 
-    let mut page = div().flex().flex_col().gap_5().w_full();
-
-    page = page.child(section_header(
-        "Sensors & Hardware Capabilities",
-        format!(
-            "{} sensor channel(s) · {} registered collector(s)",
-            snap.sensors.len(),
-            snap.capabilities.len()
-        ),
-        &theme,
-    ));
-
-    // Read-only notice
-    page = page.child(info_banner(
-        "Read-Only Telemetry (No Fan Control in v1)",
-        "HardwareScope is strictly read-only and never installs kernel drivers or alters fan curves, voltages, or clocks. Fan control is out of scope for v1, and optional hardware providers may be required for unsupported motherboard or fan tachometer sensors.",
-        theme.status_info,
-        theme.status_info_bg,
-        &theme,
-    ));
-
-    // Category filter pills
     const FILTERS: &[(Option<SensorCategory>, &str)] = &[
         (None, "All"),
         (Some(SensorCategory::Temperature), "Temperature"),
@@ -97,53 +75,52 @@ pub fn render(
         .filter(|s| active_cat.is_none() || Some(s.category) == active_cat)
         .collect();
 
-    let mut sensor_card = card(&theme).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(format!("Live Sensor Readings ({})", filtered.len())),
-            )
-            .child(div().flex().flex_wrap().items_center().gap_1().children(
-                FILTERS.iter().enumerate().map(|(idx, (cat, label))| {
-                    let cat = *cat;
-                    pill_button(("sensor-cat", idx), *label, active_cat == cat, &theme).on_click(
-                        cx.listener(move |app, _ev, _window, cx| {
-                            app.ui.sensor_category_filter = cat;
-                            cx.notify();
-                        }),
-                    )
-                }),
-            )),
-    );
+    let mut page = div().flex().flex_col().gap_4().w_full();
 
-    // Table header
-    sensor_card = sensor_card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .pb_1()
-            .border_b_1()
-            .border_color(theme.border_strong)
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_muted)
-            .child(div().flex_1().min_w(px(160.0)).child("Sensor"))
-            .child(div().w(px(90.0)).child("Category"))
-            .child(div().w(px(105.0)).text_right().child("Value"))
-            .child(div().w(px(90.0)).text_right().child("Limit"))
-            .child(div().w(px(150.0)).child("Availability"))
-            .child(div().w(px(120.0)).child("Source"))
-            .child(div().w(px(90.0)).text_right().child("Updated")),
-    );
+    // Live Sensor Readings table
+    let mut sensor_card = card(&theme)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(micro_heading(
+                    format!("LIVE SENSOR READINGS ({})", filtered.len()),
+                    &theme,
+                ))
+                .child(
+                    segmented_track(&theme).children(FILTERS.iter().enumerate().map(
+                        |(idx, (cat, label))| {
+                            let cat = *cat;
+                            pill_button(("sensor-cat", idx), *label, active_cat == cat, &theme)
+                                .on_click(cx.listener(move |app, _ev, _window, cx| {
+                                    app.ui.sensor_category_filter = cat;
+                                    cx.notify();
+                                }))
+                        },
+                    )),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pb_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(div().flex_1().min_w(px(160.0)).child("Sensor"))
+                .child(div().w(px(88.0)).child("Category"))
+                .child(div().w(px(100.0)).text_right().child("Value"))
+                .child(div().w(px(86.0)).text_right().child("Limit"))
+                .child(div().w(px(130.0)).child("Status"))
+                .child(div().w(px(120.0)).child("Source"))
+                .child(div().w(px(86.0)).text_right().child("Updated")),
+        );
 
     if filtered.is_empty() {
         sensor_card = sensor_card.child(
@@ -153,9 +130,9 @@ pub fn render(
                 .text_color(theme.text_muted)
                 .child(match active_cat {
                     Some(cat) => format!(
-                        "No {} sensors were exposed by the current OS/hardware providers.",
-                        category_label(cat)
-                    ),
+                    "No {} sensors were exposed by the OS or hardware providers on this system.",
+                    category_label(cat)
+                ),
                     None => "No generic sensors were exposed by the current OS/hardware providers."
                         .to_string(),
                 }),
@@ -189,13 +166,13 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .w(px(90.0))
+                            .w(px(88.0))
                             .text_color(theme.text_secondary)
                             .child(category_label(s.category)),
                     )
                     .child(
                         div()
-                            .w(px(105.0))
+                            .w(px(100.0))
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if s.availability == Availability::Available {
@@ -207,12 +184,12 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .w(px(90.0))
+                            .w(px(86.0))
                             .text_right()
                             .text_color(theme.text_muted)
                             .child(limit_str),
                     )
-                    .child(div().w(px(150.0)).child(availability_pill(
+                    .child(div().w(px(130.0)).child(availability_pill(
                         s.availability,
                         None,
                         &theme,
@@ -226,7 +203,7 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .w(px(90.0))
+                            .w(px(86.0))
                             .text_right()
                             .text_color(theme.text_muted)
                             .child(format_relative_time(s.timestamp_ms)),
@@ -236,25 +213,22 @@ pub fn render(
     }
     page = page.child(sensor_card);
 
-    // Full Hardware Capability Matrix
+    // Hardware Capability Matrix
     let mut cap_card = card(&theme)
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child("Hardware Capability Matrix"),
-                )
+                .child(micro_heading(
+                    format!("HARDWARE CAPABILITY MATRIX ({})", snap.capabilities.len()),
+                    &theme,
+                ))
                 .child(
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("Self-reported per-collector status & permissions"),
+                        .child("Per-collector support, status & permissions"),
                 ),
         )
         .child(
@@ -264,18 +238,17 @@ pub fn render(
                 .gap_2()
                 .pb_1()
                 .border_b_1()
-                .border_color(theme.border_strong)
+                .border_color(theme.border)
                 .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(div().w(px(160.0)).child("Collector"))
-                .child(div().w(px(75.0)).child("Domain"))
-                .child(div().w(px(75.0)).child("Supported"))
-                .child(div().w(px(150.0)).child("Availability"))
-                .child(div().w(px(60.0)).text_right().child("Poll"))
-                .child(div().w(px(75.0)).child("Admin?"))
-                .child(div().w(px(95.0)).text_right().child("Last OK"))
-                .child(div().flex_1().child("Source / Notes")),
+                .child(div().w(px(155.0)).child("Collector"))
+                .child(div().w(px(70.0)).child("Domain"))
+                .child(div().w(px(68.0)).child("Support"))
+                .child(div().w(px(135.0)).child("Status"))
+                .child(div().w(px(54.0)).text_right().child("Poll"))
+                .child(div().w(px(68.0)).child("Admin"))
+                .child(div().w(px(90.0)).text_right().child("Last OK"))
+                .child(div().flex_1().child("Provider / Notes")),
         );
 
     for cap in &snap.capabilities {
@@ -300,7 +273,7 @@ pub fn render(
                 .text_xs()
                 .child(
                     div()
-                        .w(px(160.0))
+                        .w(px(155.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .truncate()
@@ -308,13 +281,13 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .w(px(75.0))
+                        .w(px(70.0))
                         .text_color(theme.text_secondary)
                         .child(component_label(cap.component)),
                 )
                 .child(
                     div()
-                        .w(px(75.0))
+                        .w(px(68.0))
                         .text_color(if cap.supported {
                             theme.status_normal
                         } else {
@@ -324,19 +297,19 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .w(px(150.0))
+                        .w(px(135.0))
                         .child(availability_pill(cap.availability, None, &theme)),
                 )
                 .child(
                     div()
-                        .w(px(60.0))
+                        .w(px(54.0))
                         .text_right()
                         .text_color(theme.text_secondary)
                         .child(format!("{}s", cap.poll_interval_secs)),
                 )
                 .child(
                     div()
-                        .w(px(75.0))
+                        .w(px(68.0))
                         .text_color(if cap.requires_elevation {
                             theme.status_attention
                         } else {
@@ -350,7 +323,7 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .w(px(95.0))
+                        .w(px(90.0))
                         .text_right()
                         .text_color(theme.text_muted)
                         .child(last_ok),
@@ -365,6 +338,10 @@ pub fn render(
         );
     }
 
-    page = page.child(cap_card);
+    page = page.child(cap_card).child(quiet_footnote(
+        "Read-only telemetry: fan curve control is out of scope for v1, no kernel drivers are installed, and unsupported motherboard/fan sensors require optional OS or vendor providers.",
+        &theme,
+    ));
+
     page.into_any_element()
 }

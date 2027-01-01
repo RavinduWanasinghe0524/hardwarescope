@@ -1,16 +1,17 @@
-//! CPU dashboard page: model, core counts, live history chart, per-core grid,
-//! clocks/temp/power with explicit availability, top CPU processes, and sustained threshold note.
+//! CPU dashboard page: crisp hero metric card + live GPU chart, compact per-core utilization grid,
+//! clean top CPU processes table, and understated sustained threshold footnote.
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
 use crate::models::{Availability, ComponentType};
 use crate::ui::app::HardwareScopeApp;
 use crate::ui::components::{
-    availability_pill, format_bytes, format_clock_mhz, format_percent, format_temp, format_watts,
-    history_chart, info_banner, metric_card_shell, progress_bar, section_header,
+    format_bytes, format_clock_mhz, format_percent, format_temp, format_watts, history_chart,
+    progress_bar,
 };
 use crate::ui::pages::{
-    card, history_window_selector, loading_placeholder, query_history, subcard,
+    card, history_window_selector, loading_placeholder, micro_heading, query_history,
+    quiet_footnote, stat_cell,
 };
 
 pub fn render(
@@ -22,7 +23,7 @@ pub fn render(
     let window_mins = app.ui.history_window_mins;
     let alerts = app.settings.alerts.clone();
     let Some(snap) = app.snapshot.clone() else {
-        return loading_placeholder("CPU Telemetry", &theme);
+        return loading_placeholder("CPU", &theme);
     };
 
     let cpu = &snap.cpu;
@@ -35,123 +36,116 @@ pub fn render(
         "%",
     );
 
-    let mut page = div().flex().flex_col().gap_5().w_full();
+    let mut page = div().flex().flex_col().gap_4().w_full();
 
-    // Header
-    page = page.child(
+    // Primary CPU hero card: big utilization % + inline clock/temp/power + live chart
+    let mut hero = card(&theme).child(
         div()
             .flex()
             .flex_wrap()
-            .items_center()
+            .items_start()
             .justify_between()
             .gap_3()
-            .child(section_header(
-                "CPU Telemetry",
-                format!(
-                    "{} — {} physical cores / {} logical processors",
-                    cpu.model, cpu.cores, cpu.logical_processors
-                ),
-                &theme,
-            ))
-            .child(availability_pill(
-                cpu.availability,
-                Some(&cpu.source),
-                &theme,
-            )),
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(micro_heading("PROCESSOR", &theme))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(cpu.model.clone()),
+                    )
+                    .child(div().text_xs().text_color(theme.text_muted).child(format!(
+                        "{} physical cores · {} logical processors · {}",
+                        cpu.cores, cpu.logical_processors, cpu.source
+                    ))),
+            )
+            .child(
+                div()
+                    .text_3xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.text_primary)
+                    .child(format_percent(
+                        cpu.total_usage_pct.value,
+                        cpu.total_usage_pct.availability,
+                    )),
+            ),
     );
 
-    // Core KPI cards
-    let mut kpis = div().flex().flex_wrap().gap_4().w_full();
-
-    let mut util_card = metric_card_shell(
-        "Total Utilization",
-        format_percent(cpu.total_usage_pct.value, cpu.total_usage_pct.availability),
-        Some(format!(
-            "{}C / {}T active",
-            cpu.cores, cpu.logical_processors
-        )),
-        None,
-        cpu.total_usage_pct.availability,
-        Some(&cpu.total_usage_pct.source),
-        theme.chart_cpu,
-        &theme,
-    )
-    .flex_1()
-    .min_w(px(200.0));
     if cpu.total_usage_pct.availability == Availability::Available
         && cpu.total_usage_pct.value.is_some()
     {
-        util_card = util_card.child(progress_bar(
+        hero = hero.child(progress_bar(
             cpu.total_usage_pct.value.unwrap_or(0.0),
             theme.chart_cpu,
             6.0,
             &theme,
         ));
     }
-    kpis = kpis.child(util_card);
 
-    kpis = kpis.child(
-        metric_card_shell(
-            "Clock Speed",
-            format_clock_mhz(cpu.clock_mhz.value, cpu.clock_mhz.availability),
-            cpu.clock_mhz.note.clone(),
-            None,
-            cpu.clock_mhz.availability,
-            Some(&cpu.clock_mhz.source),
-            theme.accent,
-            &theme,
-        )
-        .flex_1()
-        .min_w(px(200.0)),
-    );
-
-    kpis = kpis.child(
-        metric_card_shell(
-            "CPU Temperature",
-            format_temp(cpu.temperature_c.value, cpu.temperature_c.availability),
-            cpu.temperature_c.note.clone().or_else(|| {
-                if cpu.temperature_c.availability != Availability::Available {
-                    Some("Optional hardware thermal provider required on some systems".to_string())
+    hero = hero.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_6()
+            .py_2()
+            .border_t_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(stat_cell(
+                "Clock Speed",
+                format_clock_mhz(cpu.clock_mhz.value, cpu.clock_mhz.availability),
+                if cpu.clock_mhz.availability == Availability::Available {
+                    theme.text_primary
                 } else {
-                    None
-                }
-            }),
-            None,
-            cpu.temperature_c.availability,
-            Some(&cpu.temperature_c.source),
-            theme.status_attention,
-            &theme,
-        )
-        .flex_1()
-        .min_w(px(200.0)),
-    );
-
-    kpis = kpis.child(
-        metric_card_shell(
-            "Package Power",
-            format_watts(cpu.package_power_w.value, cpu.package_power_w.availability),
-            cpu.package_power_w.note.clone().or_else(|| {
-                if cpu.package_power_w.availability != Availability::Available {
-                    Some("RAPL / package power omitted when unavailable without admin".to_string())
+                    theme.text_muted
+                },
+                &theme,
+            ))
+            .child(stat_cell(
+                "Temperature",
+                format_temp(cpu.temperature_c.value, cpu.temperature_c.availability),
+                if cpu.temperature_c.availability == Availability::Available {
+                    theme.text_primary
                 } else {
-                    None
-                }
-            }),
-            None,
-            cpu.package_power_w.availability,
-            Some(&cpu.package_power_w.source),
-            theme.chart_battery,
-            &theme,
-        )
-        .flex_1()
-        .min_w(px(200.0)),
+                    theme.text_muted
+                },
+                &theme,
+            ))
+            .child(stat_cell(
+                "Package Power",
+                format_watts(cpu.package_power_w.value, cpu.package_power_w.availability),
+                if cpu.package_power_w.availability == Availability::Available {
+                    theme.text_primary
+                } else {
+                    theme.text_muted
+                },
+                &theme,
+            ))
+            .child(stat_cell(
+                "Alert Threshold",
+                format!(
+                    "{:.0}% for {}s",
+                    alerts.cpu_high_pct, alerts.cpu_high_duration_secs
+                ),
+                theme.text_secondary,
+                &theme,
+            )),
     );
 
-    page = page.child(kpis);
+    page = page.child(hero);
 
-    // History chart with 15m / 1h / 6h selector
+    // Smooth GPU history chart section (no double-card wrapping)
     page = page.child(
-        card(&theme)
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
             .child(
                 div()
                     .flex()
@@ -159,20 +153,15 @@ pub fn render(
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("CPU Utilization History"),
-                    )
+                    .px_1()
+                    .child(micro_heading("UTILIZATION HISTORY", &theme))
                     .child(history_window_selector("cpu-win", window_mins, theme, cx)),
             )
             .child(history_chart(
-                "Total CPU Load (%)",
+                "CPU Load (%)",
                 &history,
                 theme.chart_cpu,
-                160.0,
+                165.0,
                 Some(alerts.cpu_high_pct),
                 &theme,
             )),
@@ -184,21 +173,18 @@ pub fn render(
             .flex()
             .items_center()
             .justify_between()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(format!(
-                        "Per-Core Utilization ({} logical processors)",
-                        cpu.per_core_usage_pct.len()
-                    )),
-            )
+            .child(micro_heading(
+                format!(
+                    "PER-CORE UTILIZATION ({} THREADS)",
+                    cpu.per_core_usage_pct.len()
+                ),
+                &theme,
+            ))
             .child(
                 div()
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child("Live per-thread load"),
+                    .child("Live per-logical-processor load"),
             ),
     );
 
@@ -221,27 +207,37 @@ pub fn render(
                 theme.chart_cpu
             };
 
-            let mut tile = subcard(&theme).w(px(148.0)).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .child(format!("Core {idx}")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(format_percent(reading.value, reading.availability)),
-                    ),
-            );
+            let mut tile = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .w(px(136.0))
+                .rounded_md()
+                .bg(theme.bg_surface_alt)
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(format!("C{idx}")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(format_percent(reading.value, reading.availability)),
+                        ),
+                );
             if reading.availability == Availability::Available && reading.value.is_some() {
-                tile = tile.child(progress_bar(pct_val, bar_color, 5.0, &theme));
+                tile = tile.child(progress_bar(pct_val, bar_color, 4.0, &theme));
             }
             grid = grid.child(tile);
         }
@@ -250,41 +246,34 @@ pub fn render(
     page = page.child(cores_card);
 
     // Top processes by CPU table
-    let mut proc_card = card(&theme).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child("Top Processes by CPU Time"),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child(format!("Showing top {}", cpu.top_processes.len())),
-            ),
-    );
-
-    proc_card = proc_card.child(
-        div()
-            .flex()
-            .items_center()
-            .pb_1()
-            .border_b_1()
-            .border_color(theme.border_strong)
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_muted)
-            .child(div().flex_1().child("Process"))
-            .child(div().w(px(80.0)).text_right().child("PID"))
-            .child(div().w(px(100.0)).text_right().child("CPU %"))
-            .child(div().w(px(110.0)).text_right().child("Memory")),
-    );
+    let mut proc_card = card(&theme)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(micro_heading("TOP PROCESSES BY CPU", &theme))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(format!("Top {}", cpu.top_processes.len())),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .pb_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(div().flex_1().child("Process"))
+                .child(div().w(px(76.0)).text_right().child("PID"))
+                .child(div().w(px(90.0)).text_right().child("CPU"))
+                .child(div().w(px(105.0)).text_right().child("Memory")),
+        );
 
     if cpu.top_processes.is_empty() {
         proc_card = proc_card.child(
@@ -314,14 +303,14 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .w(px(80.0))
+                            .w(px(76.0))
                             .text_right()
                             .text_color(theme.text_muted)
                             .child(format!("{}", p.pid)),
                     )
                     .child(
                         div()
-                            .w(px(100.0))
+                            .w(px(90.0))
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.chart_cpu)
@@ -333,7 +322,7 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .w(px(110.0))
+                            .w(px(105.0))
                             .text_right()
                             .text_color(theme.text_secondary)
                             .child(
@@ -347,15 +336,11 @@ pub fn render(
     }
     page = page.child(proc_card);
 
-    // Sustained load threshold note
-    page = page.child(info_banner(
-        "Sustained CPU Load Threshold",
+    page = page.child(quiet_footnote(
         format!(
-            "HardwareScope ignores brief single-sample CPU spikes. A sustained high-CPU insight or timeline event is emitted only when CPU load stays at or above {:.0}% continuously for at least {}s (cooldown {}s). Adjust thresholds in Settings.",
+            "Brief single-sample CPU spikes are ignored. Sustained high-CPU insights trigger only above {:.0}% continuously for {}s (cooldown {}s).",
             alerts.cpu_high_pct, alerts.cpu_high_duration_secs, alerts.cooldown_secs
         ),
-        theme.status_info,
-        theme.status_info_bg,
         &theme,
     ));
 

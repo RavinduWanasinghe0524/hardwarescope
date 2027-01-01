@@ -18,7 +18,7 @@ const FORMAT_OPTIONS: &[(ExportFormat, &str)] = &[
 
 const WINDOW_OPTIONS: &[(u32, &str)] = &[(15, "15m"), (60, "1h"), (360, "6h"), (1440, "24h")];
 
-/// Renders the centered overlay dialog for previewing, redacting, copying, and saving reports.
+/// Renders the centered elevated modal for previewing, redacting, copying, and saving reports.
 pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<HardwareScopeApp>) -> Div {
     let theme = app.theme;
     let active_format = app.ui.export_format;
@@ -61,17 +61,17 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
         };
 
     let redacted_count = redacted_fields.len();
-    let (redacted_fg, redacted_bg) = if redacted_count > 0 {
-        (theme.status_normal, theme.status_normal_bg)
+    let redacted_dot_color = if redacted_count > 0 {
+        theme.status_normal
     } else {
-        (theme.status_attention, theme.status_attention_bg)
+        theme.status_attention
     };
 
-    // Format selector pills
+    // Segmented format selector
     let format_pills = div()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(px(2.0))
         .p(px(2.0))
         .rounded_md()
         .bg(theme.bg_app)
@@ -91,7 +91,13 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .rounded_sm()
                         .cursor_pointer()
                         .bg(if is_active {
-                            theme.accent_subtle
+                            theme.bg_surface
+                        } else {
+                            theme.bg_app
+                        })
+                        .border_1()
+                        .border_color(if is_active {
+                            theme.border_strong
                         } else {
                             theme.bg_app
                         })
@@ -103,7 +109,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                             FontWeight::NORMAL
                         })
                         .text_color(if is_active {
-                            theme.accent
+                            theme.text_primary
                         } else {
                             theme.text_secondary
                         })
@@ -116,11 +122,11 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                 }),
         );
 
-    // Time window selector pills
+    // Segmented window selector
     let window_pills = div()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(px(2.0))
         .p(px(2.0))
         .rounded_md()
         .bg(theme.bg_app)
@@ -140,7 +146,13 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .rounded_sm()
                         .cursor_pointer()
                         .bg(if is_active {
-                            theme.accent_subtle
+                            theme.bg_surface
+                        } else {
+                            theme.bg_app
+                        })
+                        .border_1()
+                        .border_color(if is_active {
+                            theme.border_strong
                         } else {
                             theme.bg_app
                         })
@@ -152,7 +164,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                             FontWeight::NORMAL
                         })
                         .text_color(if is_active {
-                            theme.accent
+                            theme.text_primary
                         } else {
                             theme.text_secondary
                         })
@@ -165,7 +177,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                 }),
         );
 
-    // Privacy redaction checkboxes
+    // Compact privacy redaction checklist
     let redaction_row = div()
         .flex()
         .flex_wrap()
@@ -220,15 +232,10 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
             }),
         ));
 
-    // Redacted fields pill summary
     let redacted_summary = if redacted_fields.is_empty() {
-        "0 fields redacted (raw identifiers included)".to_string()
+        "0 fields redacted".to_string()
     } else {
-        format!(
-            "{redacted_count} field{} redacted: {}",
-            if redacted_count == 1 { "" } else { "s" },
-            redacted_fields.join(", ")
-        )
+        format!("{redacted_count} redacted: {}", redacted_fields.join(", "))
     };
 
     let preview_size_label = full_content
@@ -246,7 +253,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
         .bg(theme.bg_app)
         .border_1()
         .border_color(theme.border)
-        .text_xs()
+        .text_size(px(11.0))
         .text_color(if preview_error.is_some() {
             theme.status_warning
         } else {
@@ -277,7 +284,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
         } else {
             theme.text_muted
         })
-        .child("Copy to Clipboard")
+        .child("Copy")
         .on_click(cx.listener(move |this, _ev, _window, cx| {
             if let Some(ref text) = copy_content {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -343,7 +350,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
         .py(px(6.0))
         .rounded_md()
         .cursor_pointer()
-        .bg(theme.bg_surface_alt)
+        .bg(theme.bg_surface)
         .border_1()
         .border_color(theme.border)
         .hover(move |s| s.bg(theme.bg_hover))
@@ -360,8 +367,8 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
         .flex()
         .flex_col()
         .gap_4()
-        .w(px(760.0))
-        .max_w(px(860.0))
+        .w(px(740.0))
+        .max_w(px(840.0))
         .p_5()
         .rounded_lg()
         .bg(theme.bg_surface)
@@ -382,17 +389,14 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_lg()
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Export Hardware Report"),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child("Preview and redact sensitive identifiers before copying or saving locally."),
-                        ),
+                        .child(div().text_xs().text_color(theme.text_muted).child(
+                            "Local-only export. Sensitive identifiers are redacted by default.",
+                        )),
                 )
                 .child(
                     div()
@@ -401,12 +405,9 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .py(px(2.0))
                         .rounded_sm()
                         .cursor_pointer()
-                        .bg(theme.bg_surface_alt)
-                        .border_1()
-                        .border_color(theme.border)
                         .hover(move |s| s.bg(theme.bg_hover))
                         .text_sm()
-                        .text_color(theme.text_secondary)
+                        .text_color(theme.text_muted)
                         .child("×")
                         .on_click(cx.listener(|this, _ev, _window, cx| {
                             this.ui.export_modal_open = false;
@@ -428,13 +429,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_secondary)
-                                .child("Format"),
-                        )
+                        .child(div().text_xs().text_color(theme.text_muted).child("Format"))
                         .child(format_pills),
                 )
                 .child(
@@ -442,17 +437,11 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_secondary)
-                                .child("Explain Window"),
-                        )
+                        .child(div().text_xs().text_color(theme.text_muted).child("Window"))
                         .child(window_pills),
                 ),
         )
-        // Privacy Redaction Controls
+        // Privacy Redaction
         .child(
             div()
                 .flex()
@@ -473,7 +462,7 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child("Privacy Redaction"),
                         )
@@ -482,29 +471,24 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                                 .flex()
                                 .items_center()
                                 .gap(px(5.0))
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(redacted_bg)
                                 .child(
                                     div()
                                         .w(px(6.0))
                                         .h(px(6.0))
                                         .rounded_full()
-                                        .bg(redacted_fg),
+                                        .bg(redacted_dot_color),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(redacted_fg)
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_secondary)
                                         .child(redacted_summary),
                                 ),
                         ),
                 )
                 .child(redaction_row),
         )
-        // Preview header + scrollable preview
+        // Preview header + scrollable box
         .child(
             div()
                 .flex()
@@ -515,9 +499,9 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_xs()
+                        .text_size(px(11.0))
                         .text_color(theme.text_muted)
-                        .child(format!("Preview · {suggested_name}"))
+                        .child(suggested_name)
                         .child(preview_size_label),
                 )
                 .child(preview_box),
@@ -536,8 +520,6 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
                 .py_2()
                 .rounded_md()
                 .bg(bg)
-                .border_1()
-                .border_color(fg)
                 .text_xs()
                 .text_color(fg)
                 .child(msg),
@@ -553,9 +535,9 @@ pub fn render_export_modal(app: &mut HardwareScopeApp, cx: &mut Context<Hardware
             .pt_1()
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.0))
                     .text_color(theme.text_muted)
-                    .child("100% local export — nothing leaves your PC"),
+                    .child("Offline export · saved locally"),
             )
             .child(
                 div()
@@ -590,16 +572,12 @@ fn redaction_checkbox(
         .id(id)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(6.0))
         .px_2()
         .py(px(4.0))
         .rounded_sm()
         .cursor_pointer()
-        .bg(if checked {
-            theme.accent_subtle
-        } else {
-            theme.bg_surface
-        })
+        .bg(theme.bg_surface)
         .border_1()
         .border_color(if checked { theme.accent } else { theme.border })
         .hover(move |s| s.bg(theme.bg_hover))
@@ -609,8 +587,8 @@ fn redaction_checkbox(
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(14.0))
-                .h(px(14.0))
+                .w(px(13.0))
+                .h(px(13.0))
                 .rounded_sm()
                 .bg(if checked { theme.accent } else { theme.bg_app })
                 .border_1()
@@ -619,7 +597,7 @@ fn redaction_checkbox(
                 } else {
                     theme.border_strong
                 })
-                .text_xs()
+                .text_size(px(10.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_on_accent)
                 .child(if checked { "✓" } else { "" }),
