@@ -13,7 +13,9 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::database::Database;
-use crate::models::{AppSettings, HardwareSnapshot, HealthStatus, ThemeMode, ViewProfile};
+use crate::models::{
+    AppSettings, Availability, HardwareSnapshot, HealthStatus, ThemeMode, ViewProfile,
+};
 use crate::monitoring::MonitoringRuntime;
 use crate::ui::components::export_modal::render_export_modal;
 use crate::ui::components::formatters::format_relative_time;
@@ -253,6 +255,27 @@ impl Render for HardwareScopeApp {
             }
         });
 
+        let battery_health_badge = self.snapshot.as_ref().and_then(|snap| {
+            if !snap.battery.present
+                || snap.battery.capacity_health_pct.availability != Availability::Available
+            {
+                return None;
+            }
+            let pct = snap
+                .battery
+                .capacity_health_pct
+                .value
+                .filter(|v| v.is_finite())?;
+            let status = if pct >= 80.0 {
+                HealthStatus::Normal
+            } else if pct >= 60.0 {
+                HealthStatus::Attention
+            } else {
+                HealthStatus::Warning
+            };
+            Some((pct, status))
+        });
+
         let degraded_count = self
             .snapshot
             .as_ref()
@@ -444,6 +467,22 @@ impl Render for HardwareScopeApp {
                                     .rounded_full()
                                     .bg(dot_color)
                                     .flex_none(),
+                            );
+                        }
+                    } else if route == NavRoute::Battery {
+                        if let Some((pct, health_status)) = battery_health_badge {
+                            let (fg, bg) = theme.health_colors(health_status);
+                            item = item.child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(bg)
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .flex_none()
+                                    .child(format!("{pct:.0}%")),
                             );
                         }
                     } else if route == NavRoute::Sensors && degraded_count > 0 {

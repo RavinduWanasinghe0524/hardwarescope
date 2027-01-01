@@ -96,7 +96,14 @@ pub fn render(
                                 "{} · {} · {} · {}",
                                 drive.interface_type,
                                 drive.media_type,
-                                format_bytes_opt(drive.capacity_bytes, Availability::Unavailable),
+                                format_bytes_opt(
+                                    drive.capacity_bytes,
+                                    if drive.capacity_bytes.is_some() {
+                                        Availability::Available
+                                    } else {
+                                        Availability::Unavailable
+                                    },
+                                ),
                                 drive.source
                             ))),
                     )

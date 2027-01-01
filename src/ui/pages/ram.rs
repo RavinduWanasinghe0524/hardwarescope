@@ -305,7 +305,11 @@ pub fn render(
                             .text_color(theme.text_primary)
                             .child(format_bytes_opt(
                                 m.capacity_bytes,
-                                Availability::Unavailable,
+                                if m.capacity_bytes.is_some() {
+                                    Availability::Available
+                                } else {
+                                    Availability::Unavailable
+                                },
                             )),
                     )
                     .child(
