@@ -1,18 +1,28 @@
-//! GPU-accelerated GPUI telemetry history bar/sparkline chart with explicit null gaps.
+//! Real GPU-accelerated smooth vector telemetry charts built with `gpui::canvas` + `gpui::PathBuilder`.
+//!
+//! Features:
+//! - Anti-aliased smooth cubic Bezier polyline stroke (`PathBuilder::stroke`)
+//! - Soft low-alpha translucent area polygon underneath (`PathBuilder::fill`)
+//! - Subtle hairline reference gridlines and optional dashed limit line
+//! - Honest null-gap handling: breaks the curve cleanly whenever a sample is unavailable or `None`
+//! - Crisp terminal indicator dot at the latest valid reading
 
-use gpui::{div, prelude::*, px, Div, FontWeight, Rgba, SharedString};
+use gpui::{
+    canvas, div, fill, point, prelude::*, px, size, Bounds, Div, FontWeight, PathBuilder, Pixels,
+    Point, Rgba, SharedString,
+};
 
-use crate::models::{Availability, HistoryResolution, HistorySeries};
+use crate::models::{Availability, HistoryPoint, HistoryResolution, HistorySeries};
 use crate::ui::components::formatters::format_relative_time;
 use crate::ui::theme::ThemePalette;
 
-const MAX_BARS: usize = 72;
+const MAX_PLOT_SAMPLES: usize = 120;
 
 fn resolution_label(res: HistoryResolution) -> &'static str {
     match res {
-        HistoryResolution::Raw => "Raw",
-        HistoryResolution::Minute => "1m avg",
-        HistoryResolution::Hourly => "1h avg",
+        HistoryResolution::Raw => "Live",
+        HistoryResolution::Minute => "1m",
+        HistoryResolution::Hourly => "1h",
     }
 }
 
@@ -34,12 +44,11 @@ fn format_stat_value(val: f64, unit: &str) -> String {
     }
 }
 
-/// Renders a crisp GPU-accelerated telemetry history plot.
+/// Renders a full-width smooth GPU-rendered vector telemetry history chart.
 ///
-/// - Preserves unavailable readings as explicit visual gaps (never substituted with `0`).
-/// - Displays min / avg / latest summary stats in the header.
-/// - Renders an optional warning threshold/limit reference line.
-/// - Shows a clean empty state when no samples have been recorded yet.
+/// - Breaks lines cleanly across unavailable/missing samples (never substitutes `0`).
+/// - Displays minimal header: title + resolution on left, crisp latest value + muted `avg / max` on right.
+/// - Draws optional dashed threshold limit line when `limit` is provided.
 pub fn history_chart(
     title: impl Into<SharedString>,
     series: &HistorySeries,
@@ -48,29 +57,15 @@ pub fn history_chart(
     limit: Option<f64>,
     theme: &ThemePalette,
 ) -> Div {
-    let plot_h = height_px.max(72.0);
-    let inner_h = (plot_h - 14.0).max(40.0);
+    let plot_h = height_px.max(68.0);
+    let (valid_values, has_gaps) = extract_stats(&series.points);
 
-    // Collect valid finite available readings for summary statistics.
-    let mut valid_values: Vec<f64> = Vec::new();
-    let mut has_gaps = false;
-    for pt in &series.points {
-        if pt.availability == Availability::Available {
-            if let Some(v) = pt.value.filter(|v| v.is_finite()) {
-                valid_values.push(v);
-                continue;
-            }
-        }
-        has_gaps = true;
-    }
-
-    let stats_row = if valid_values.is_empty() {
+    let header_stats = if valid_values.is_empty() {
         div()
             .text_xs()
             .text_color(theme.text_muted)
-            .child("No available readings")
+            .child("No readings")
     } else {
-        let min_v = valid_values.iter().copied().fold(f64::INFINITY, f64::min);
         let max_v = valid_values
             .iter()
             .copied()
@@ -78,46 +73,35 @@ pub fn history_chart(
         let avg_v = valid_values.iter().sum::<f64>() / valid_values.len() as f64;
         let latest_v = *valid_values.last().unwrap_or(&avg_v);
 
-        let mut row = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .text_xs()
-            .child(stat_chip(
-                "Latest",
-                format_stat_value(latest_v, &series.unit),
-                color,
-                theme,
-            ))
-            .child(stat_chip(
-                "Avg",
-                format_stat_value(avg_v, &series.unit),
-                theme.text_primary,
-                theme,
-            ))
-            .child(stat_chip(
-                "Min",
-                format_stat_value(min_v, &series.unit),
-                theme.text_secondary,
-                theme,
-            ))
-            .child(stat_chip(
-                "Max",
-                format_stat_value(max_v, &series.unit),
-                theme.text_secondary,
-                theme,
-            ));
-
+        let mut meta_parts = format!(
+            "avg {} · max {}",
+            format_stat_value(avg_v, &series.unit),
+            format_stat_value(max_v, &series.unit)
+        );
         if let Some(lim) = limit.filter(|l| l.is_finite() && *l > 0.0) {
-            row = row.child(stat_chip(
-                "Limit",
-                format_stat_value(lim, &series.unit),
-                theme.status_warning,
-                theme,
+            meta_parts.push_str(&format!(
+                " · limit {}",
+                format_stat_value(lim, &series.unit)
             ));
         }
 
-        row
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(format_stat_value(latest_v, &series.unit)),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(meta_parts),
+            )
     };
 
     let header = div()
@@ -131,45 +115,36 @@ pub fn history_chart(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(7.0))
                 .child(
                     div()
-                        .w(px(8.0))
-                        .h(px(8.0))
+                        .w(px(6.0))
+                        .h(px(6.0))
                         .rounded_full()
                         .bg(color)
                         .flex_none(),
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(title.into()),
                 )
                 .child(
                     div()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded_sm()
-                        .bg(theme.bg_surface_alt)
-                        .text_xs()
+                        .text_size(px(11.0))
                         .text_color(theme.text_muted)
-                        .child(format!(
-                            "{} · {} pts",
-                            resolution_label(series.resolution),
-                            series.points.len()
-                        )),
+                        .child(resolution_label(series.resolution)),
                 ),
         )
-        .child(stats_row);
+        .child(header_stats);
 
-    // Build plot body or clean empty state.
     let plot_body = if series.points.is_empty() || valid_values.is_empty() {
         let empty_msg = if series.points.is_empty() {
-            "Collecting telemetry history samples..."
+            "Collecting telemetry samples..."
         } else {
-            "All samples in this time window were unavailable."
+            "No available sensor readings in this window"
         };
         div()
             .flex()
@@ -179,8 +154,6 @@ pub fn history_chart(
             .h(px(plot_h))
             .rounded_md()
             .bg(theme.bg_surface_alt)
-            .border_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .text_xs()
@@ -188,133 +161,11 @@ pub fn history_chart(
                     .child(empty_msg),
             )
     } else {
-        // Downsample into at most MAX_BARS buckets while preserving null/unavailable gaps.
-        let buckets = downsample_points(&series.points, MAX_BARS);
-
-        let observed_max = valid_values.iter().copied().fold(0.0_f64, f64::max);
-
-        let y_max = if series.unit.trim() == "%" {
-            100.0
-        } else {
-            let ceiling = observed_max.max(limit.filter(|l| l.is_finite()).unwrap_or(0.0));
-            if ceiling <= 0.0 {
-                1.0
-            } else {
-                ceiling * 1.12
-            }
-        };
-
-        let bar_body_color = Rgba { a: 0.72, ..color };
-        let warn_body_color = Rgba {
-            a: 0.80,
-            ..theme.status_warning
-        };
-        let grid_line_color = Rgba {
-            a: 0.35,
-            ..theme.border_strong
-        };
-
-        let mut bars_row = div().flex().flex_row().items_end().gap(px(2.0)).size_full();
-
-        for bucket_val in buckets {
-            match bucket_val {
-                Some(v) => {
-                    let ratio = (v / y_max).clamp(0.0, 1.0);
-                    let bar_h = ((ratio as f32) * inner_h).max(2.0);
-                    let over_limit = limit.is_some_and(|l| l.is_finite() && v >= l);
-                    let cap_color = if over_limit {
-                        theme.status_warning
-                    } else {
-                        color
-                    };
-                    let fill_color = if over_limit {
-                        warn_body_color
-                    } else {
-                        bar_body_color
-                    };
-
-                    bars_row = bars_row.child(
-                        div()
-                            .flex_1()
-                            .h(px(bar_h))
-                            .flex()
-                            .flex_col()
-                            .rounded_t_sm()
-                            .overflow_hidden()
-                            .bg(fill_color)
-                            .child(div().w_full().h(px(2.0)).bg(cap_color).flex_none()),
-                    );
-                }
-                None => {
-                    // Explicit null gap: faint baseline marker, never a fake 0-value bar.
-                    bars_row = bars_row.child(
-                        div()
-                            .flex_1()
-                            .h(px(2.0))
-                            .rounded_full()
-                            .bg(theme.status_unknown_bg),
-                    );
-                }
-            }
-        }
-
-        let mut plot = div()
-            .relative()
-            .w_full()
-            .h(px(plot_h))
-            .px_2()
-            .pt(px(8.0))
-            .pb(px(6.0))
-            .rounded_md()
-            .bg(theme.bg_surface_alt)
-            .border_1()
-            .border_color(theme.border)
-            .overflow_hidden()
-            // Subtle 50% horizontal guide line
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(plot_h * 0.5))
-                    .h(px(1.0))
-                    .bg(grid_line_color),
-            )
-            // Subtle 25% horizontal guide line
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(plot_h * 0.25))
-                    .h(px(1.0))
-                    .bg(Rgba {
-                        a: 0.20,
-                        ..theme.border_strong
-                    }),
-            );
-
-        if let Some(lim) = limit.filter(|l| l.is_finite() && *l > 0.0 && *l <= y_max) {
-            let ratio_from_top = (1.0 - (lim / y_max)).clamp(0.02, 0.96) as f32;
-            let limit_top = 8.0 + ratio_from_top * inner_h;
-            plot = plot.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(limit_top))
-                    .h(px(1.0))
-                    .bg(Rgba {
-                        a: 0.75,
-                        ..theme.status_warning
-                    }),
-            );
-        }
-
-        plot.child(bars_row)
+        let samples = downsample_points(&series.points, MAX_PLOT_SAMPLES);
+        let y_max = compute_y_max(&series.unit, &valid_values, limit);
+        build_vector_canvas(samples, y_max, color, limit, plot_h, false, *theme)
     };
 
-    // Footer time range + explicit gap legend when gaps exist.
     let start_label = series
         .points
         .first()
@@ -331,12 +182,12 @@ pub fn history_chart(
         .items_center()
         .justify_between()
         .w_full()
-        .text_xs()
+        .text_size(px(11.0))
         .text_color(theme.text_muted)
         .child(start_label);
 
     if has_gaps {
-        footer = footer.child("Gaps = unavailable sensor samples");
+        footer = footer.child("Gaps indicate unavailable readings");
     }
 
     footer = footer.child(end_label);
@@ -356,26 +207,279 @@ pub fn history_chart(
         .child(footer)
 }
 
-fn stat_chip(label: &'static str, value: String, value_color: Rgba, theme: &ThemePalette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(div().text_color(theme.text_muted).child(label))
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(value_color)
-                .child(value),
-        )
+/// Sleek frameless compact GPU vector sparkline suitable for embedding inside Overview cards.
+pub fn mini_sparkline(
+    series: &HistorySeries,
+    color: Rgba,
+    height_px: f32,
+    theme: &ThemePalette,
+) -> Div {
+    let plot_h = height_px.max(36.0);
+    let (valid_values, _) = extract_stats(&series.points);
+
+    if series.points.is_empty() || valid_values.is_empty() {
+        return div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .h(px(plot_h))
+            .rounded_md()
+            .bg(theme.bg_surface_alt)
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child("Collecting..."),
+            );
+    }
+
+    let samples = downsample_points(&series.points, 64);
+    let y_max = compute_y_max(&series.unit, &valid_values, None);
+    build_vector_canvas(samples, y_max, color, None, plot_h, true, *theme)
 }
 
-/// Downsamples a slice of `HistoryPoint`s into at most `max_buckets` averaged values.
-/// Any bucket containing exclusively unavailable/`None` points becomes `None` (gap preserved).
-fn downsample_points(
-    points: &[crate::models::HistoryPoint],
-    max_buckets: usize,
-) -> Vec<Option<f64>> {
+fn build_vector_canvas(
+    samples: Vec<Option<f64>>,
+    y_max: f64,
+    color: Rgba,
+    limit: Option<f64>,
+    height_px: f32,
+    compact: bool,
+    theme: ThemePalette,
+) -> Div {
+    let area_fill = Rgba {
+        a: if theme.is_dark { 0.14 } else { 0.12 },
+        ..color
+    };
+    let grid_color = Rgba {
+        a: if theme.is_dark { 0.35 } else { 0.55 },
+        ..theme.border
+    };
+    let limit_color = Rgba {
+        a: 0.72,
+        ..theme.status_warning
+    };
+    let halo_color = Rgba { a: 0.24, ..color };
+    let stroke_width = if compact { px(1.75) } else { px(2.0) };
+
+    let plot_canvas = canvas(
+        |_bounds, _window, _cx| {},
+        move |bounds: Bounds<Pixels>, _, window, _cx| {
+            let w = bounds.size.width.as_f32();
+            let h = bounds.size.height.as_f32();
+            if w <= 8.0 || h <= 8.0 || samples.is_empty() {
+                return;
+            }
+
+            let pad_x: f32 = if compact { 4.0 } else { 6.0 };
+            let pad_top: f32 = if compact { 6.0 } else { 10.0 };
+            let pad_bottom: f32 = if compact { 5.0 } else { 8.0 };
+
+            let plot_w = (w - pad_x * 2.0).max(1.0);
+            let plot_h = (h - pad_top - pad_bottom).max(1.0);
+            let origin_x = bounds.origin.x.as_f32() + pad_x;
+            let origin_y = bounds.origin.y.as_f32() + pad_top;
+            let baseline_y = origin_y + plot_h;
+
+            // 1. Subtle horizontal reference gridlines
+            let grid_levels: &[f32] = if compact { &[0.5] } else { &[0.25, 0.5, 0.75] };
+            for &frac in grid_levels {
+                let gy = origin_y + plot_h * frac;
+                let line_bounds = Bounds {
+                    origin: point(px(origin_x), px(gy)),
+                    size: size(px(plot_w), px(1.0)),
+                };
+                window.paint_quad(fill(line_bounds, grid_color));
+            }
+
+            // 2. Optional dashed threshold limit line
+            if let Some(lim) = limit.filter(|l| l.is_finite() && *l > 0.0 && *l <= y_max) {
+                let ly = origin_y + ((1.0 - (lim / y_max)) as f32).clamp(0.0, 1.0) * plot_h;
+                let mut limit_builder =
+                    PathBuilder::stroke(px(1.0)).dash_array(&[px(4.0), px(4.0)]);
+                limit_builder.move_to(point(px(origin_x), px(ly)));
+                limit_builder.line_to(point(px(origin_x + plot_w), px(ly)));
+                if let Ok(path) = limit_builder.build() {
+                    window.paint_path(path, limit_color);
+                }
+            }
+
+            // 3. Partition into contiguous available runs (honest null gaps)
+            let n = samples.len();
+            let mut runs: Vec<Vec<(f32, f32)>> = Vec::new();
+            let mut current_run: Vec<(f32, f32)> = Vec::new();
+
+            for (idx, val_opt) in samples.iter().enumerate() {
+                if let Some(val) = val_opt.filter(|v| v.is_finite()) {
+                    let t = if n <= 1 {
+                        1.0
+                    } else {
+                        idx as f32 / (n - 1) as f32
+                    };
+                    let x = origin_x + t * plot_w;
+                    let norm = (val / y_max).clamp(0.0, 1.0) as f32;
+                    let y = origin_y + (1.0 - norm) * plot_h;
+                    current_run.push((x, y));
+                } else if !current_run.is_empty() {
+                    runs.push(std::mem::take(&mut current_run));
+                }
+            }
+            if !current_run.is_empty() {
+                runs.push(current_run);
+            }
+
+            // 4. Paint smooth area fill + crisp anti-aliased stroke per contiguous run
+            let mut last_valid_pt: Option<(f32, f32)> = None;
+
+            for run in &runs {
+                if let Some(&last) = run.last() {
+                    last_valid_pt = Some(last);
+                }
+                if run.len() == 1 {
+                    let (px_x, px_y) = run[0];
+                    paint_dot(window, px_x, px_y, 2.5, color, theme.bg_surface);
+                    continue;
+                }
+
+                // Smooth translucent area polygon underneath curve
+                let mut area_builder = PathBuilder::fill();
+                area_builder.move_to(point(px(run[0].0), px(baseline_y)));
+                area_builder.line_to(point(px(run[0].0), px(run[0].1)));
+                append_smooth_segments(&mut area_builder, run, origin_y, baseline_y);
+                let last = run[run.len() - 1];
+                area_builder.line_to(point(px(last.0), px(baseline_y)));
+                area_builder.close();
+                if let Ok(path) = area_builder.build() {
+                    window.paint_path(path, area_fill);
+                }
+
+                // Crisp anti-aliased polyline stroke on top
+                let mut stroke_builder = PathBuilder::stroke(stroke_width);
+                stroke_builder.move_to(point(px(run[0].0), px(run[0].1)));
+                append_smooth_segments(&mut stroke_builder, run, origin_y, baseline_y);
+                if let Ok(path) = stroke_builder.build() {
+                    window.paint_path(path, color);
+                }
+            }
+
+            // 5. Crisp terminal dot marker at latest valid point
+            if let Some((lx, ly)) = last_valid_pt {
+                let halo_r = if compact { 4.5 } else { 5.5 };
+                let core_r = if compact { 2.5 } else { 3.0 };
+
+                let mut halo = fill(
+                    Bounds {
+                        origin: point(px(lx - halo_r), px(ly - halo_r)),
+                        size: size(px(halo_r * 2.0), px(halo_r * 2.0)),
+                    },
+                    halo_color,
+                );
+                halo.corner_radii = px(halo_r).into();
+                window.paint_quad(halo);
+
+                paint_dot(window, lx, ly, core_r, color, theme.bg_surface);
+            }
+        },
+    )
+    .size_full();
+
+    div()
+        .w_full()
+        .h(px(height_px))
+        .rounded_md()
+        .bg(theme.bg_surface_alt)
+        .overflow_hidden()
+        .child(plot_canvas)
+}
+
+/// Appends smooth, overshoot-clamped cubic Bezier segments through `pts`.
+fn append_smooth_segments(builder: &mut PathBuilder, pts: &[(f32, f32)], min_y: f32, max_y: f32) {
+    if pts.len() < 2 {
+        return;
+    }
+    let tension: f32 = 0.22;
+    for i in 0..(pts.len() - 1) {
+        let p0 = if i > 0 { pts[i - 1] } else { pts[i] };
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = if i + 2 < pts.len() {
+            pts[i + 2]
+        } else {
+            pts[i + 1]
+        };
+
+        let dx = p2.0 - p1.0;
+        let c1x = p1.0 + dx * 0.35;
+        let c2x = p2.0 - dx * 0.35;
+
+        // Tangent slopes clamped to keep curve strictly monotonic/bounded inside plot
+        let c1y = (p1.1 + (p2.1 - p0.1) * tension)
+            .clamp(p1.1.min(p2.1), p1.1.max(p2.1))
+            .clamp(min_y, max_y);
+        let c2y = (p2.1 - (p3.1 - p1.1) * tension)
+            .clamp(p1.1.min(p2.1), p1.1.max(p2.1))
+            .clamp(min_y, max_y);
+
+        let to: Point<Pixels> = point(px(p2.0), px(p2.1));
+        let ctrl_a: Point<Pixels> = point(px(c1x), px(c1y));
+        let ctrl_b: Point<Pixels> = point(px(c2x), px(c2y));
+        builder.cubic_bezier_to(to, ctrl_a, ctrl_b);
+    }
+}
+
+fn paint_dot(
+    window: &mut gpui::Window,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    color: Rgba,
+    ring_color: Rgba,
+) {
+    let mut dot = fill(
+        Bounds {
+            origin: point(px(cx - radius), px(cy - radius)),
+            size: size(px(radius * 2.0), px(radius * 2.0)),
+        },
+        color,
+    );
+    dot.corner_radii = px(radius).into();
+    dot.border_widths = px(1.0).into();
+    dot.border_color = ring_color.into();
+    window.paint_quad(dot);
+}
+
+fn extract_stats(points: &[HistoryPoint]) -> (Vec<f64>, bool) {
+    let mut valid = Vec::new();
+    let mut has_gaps = false;
+    for pt in points {
+        if pt.availability == Availability::Available {
+            if let Some(v) = pt.value.filter(|v| v.is_finite()) {
+                valid.push(v);
+                continue;
+            }
+        }
+        has_gaps = true;
+    }
+    (valid, has_gaps)
+}
+
+fn compute_y_max(unit: &str, valid_values: &[f64], limit: Option<f64>) -> f64 {
+    if unit.trim() == "%" {
+        return 100.0;
+    }
+    let observed_max = valid_values.iter().copied().fold(0.0_f64, f64::max);
+    let ceiling = observed_max.max(limit.filter(|l| l.is_finite()).unwrap_or(0.0));
+    if ceiling <= 0.0 {
+        1.0
+    } else {
+        ceiling * 1.12
+    }
+}
+
+/// Downsamples `HistoryPoint`s into at most `max_buckets` averaged points while preserving
+/// unavailable/missing gaps as `None`.
+fn downsample_points(points: &[HistoryPoint], max_buckets: usize) -> Vec<Option<f64>> {
     if points.is_empty() || max_buckets == 0 {
         return Vec::new();
     }

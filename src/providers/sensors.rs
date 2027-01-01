@@ -11,6 +11,8 @@ use crate::providers::now_ms;
 use sysinfo::Components;
 
 const SOURCE: &str = "sysinfo Components";
+#[cfg(windows)]
+const SOURCE_PDH_THERMAL: &str = "Win32 PDH Thermal Zone";
 
 /// Collects read-only thermal/hardware sensors exposed by the OS via `sysinfo`.
 pub struct SensorProvider {
@@ -58,7 +60,7 @@ impl SensorProvider {
         let ts = now_ms();
         self.components.refresh(true);
 
-        let sensors: Vec<SensorSnapshot> = self
+        let mut sensors: Vec<SensorSnapshot> = self
             .components
             .list()
             .iter()
@@ -81,6 +83,19 @@ impl SensorProvider {
             })
             .collect();
 
+        #[cfg(windows)]
+        {
+            let pdh_zones = collect_windows_pdh_thermal_zones(ts, sensors.len());
+            for zone in pdh_zones {
+                if !sensors
+                    .iter()
+                    .any(|s| s.name.eq_ignore_ascii_case(&zone.name))
+                {
+                    sensors.push(zone);
+                }
+            }
+        }
+
         if sensors.is_empty() {
             self.capability.supported = false;
             self.capability.availability = Availability::Unavailable;
@@ -97,6 +112,15 @@ impl SensorProvider {
                 Availability::Available
             } else {
                 Availability::Unavailable
+            };
+            self.capability.source = if sensors.iter().any(|s| s.source != SOURCE) {
+                if sensors.iter().any(|s| s.source == SOURCE) {
+                    "sysinfo Components + Win32 PDH Thermal Zone".to_string()
+                } else {
+                    "Win32 PDH Thermal Zone".to_string()
+                }
+            } else {
+                SOURCE.to_string()
             };
             if any_available {
                 self.capability.last_success_ms = Some(ts);
@@ -191,6 +215,157 @@ pub fn sanitize_sensor_id(name: &str, index: usize) -> String {
     }
 }
 
+/// Converts Windows PDH Thermal Zone temperature values (either tenths of Kelvin from
+/// `High Precision Temperature` or whole Kelvin from `Temperature`) into °C.
+pub fn convert_pdh_thermal_zone_to_c(raw_value: f64, is_high_precision: bool) -> Option<f64> {
+    if !raw_value.is_finite() || raw_value <= 0.0 {
+        return None;
+    }
+    let kelvin = if is_high_precision {
+        raw_value / 10.0
+    } else {
+        raw_value
+    };
+    let celsius = kelvin - 273.15;
+    if (-40.0..=150.0).contains(&celsius) {
+        Some((celsius * 10.0).round() / 10.0)
+    } else {
+        None
+    }
+}
+
+/// Queries Windows ACPI Thermal Zones via Win32 Performance Data Helper (PDH) without admin rights.
+#[cfg(windows)]
+fn collect_windows_pdh_thermal_zones(ts: i64, start_index: usize) -> Vec<SensorSnapshot> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA,
+    };
+
+    const ERROR_SUCCESS: u32 = 0;
+
+    let mut results = Vec::new();
+    let candidates = [
+        (
+            r"\Thermal Zone Information(*)\High Precision Temperature",
+            true,
+        ),
+        (r"\Thermal Zone Information(*)\Temperature", false),
+    ];
+
+    for (counter_path, is_high_precision) in candidates {
+        let mut query = isize::default();
+        // SAFETY: Opening a fresh PDH query handle.
+        let open_status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) };
+        if open_status != ERROR_SUCCESS || query == 0 {
+            continue;
+        }
+
+        let wide_path: Vec<u16> = counter_path
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut counter = isize::default();
+        // SAFETY: Valid open PDH query and null-terminated UTF-16 English counter path.
+        let add_status =
+            unsafe { PdhAddEnglishCounterW(query, PCWSTR(wide_path.as_ptr()), 0, &mut counter) };
+        if add_status != ERROR_SUCCESS || counter == 0 {
+            unsafe {
+                PdhCloseQuery(query);
+            }
+            continue;
+        }
+
+        // SAFETY: Collect current thermal zone readings.
+        let collect_status = unsafe { PdhCollectQueryData(query) };
+        if collect_status != ERROR_SUCCESS {
+            unsafe {
+                PdhCloseQuery(query);
+            }
+            continue;
+        }
+
+        let mut buf_size: u32 = 0;
+        let mut item_count: u32 = 0;
+        // SAFETY: First call queries required byte size for the formatted array.
+        let size_status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                None,
+            )
+        };
+
+        if (size_status == PDH_MORE_DATA || size_status == ERROR_SUCCESS)
+            && buf_size > 0
+            && item_count > 0
+        {
+            let elem_size = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>().max(1);
+            let vec_len = (buf_size as usize).div_ceil(elem_size) + 1;
+            let mut buffer: Vec<PDH_FMT_COUNTERVALUE_ITEM_W> =
+                vec![unsafe { std::mem::zeroed() }; vec_len];
+
+            // SAFETY: `buffer` holds at least `buf_size` bytes.
+            let read_status = unsafe {
+                PdhGetFormattedCounterArrayW(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut buf_size,
+                    &mut item_count,
+                    Some(buffer.as_mut_ptr()),
+                )
+            };
+
+            if read_status == ERROR_SUCCESS {
+                for i in 0..(item_count as usize).min(buffer.len()) {
+                    let item = &buffer[i];
+                    if item.FmtValue.CStatus != ERROR_SUCCESS {
+                        continue;
+                    }
+                    // SAFETY: `PDH_FMT_DOUBLE` populates `Anonymous.doubleValue`.
+                    let raw_val = unsafe { item.FmtValue.Anonymous.doubleValue };
+                    let instance_name = if !item.szName.is_null() {
+                        // SAFETY: PDH guarantees `szName` is a valid NUL-terminated UTF-16 string in `buffer`.
+                        unsafe { item.szName.to_string().unwrap_or_default() }
+                    } else {
+                        String::new()
+                    };
+                    let label = if instance_name.trim().is_empty() {
+                        format!("ACPI Thermal Zone {}", i + 1)
+                    } else {
+                        format!("ACPI Thermal Zone ({})", instance_name.trim())
+                    };
+                    if let Some(temp_c) = convert_pdh_thermal_zone_to_c(raw_val, is_high_precision)
+                    {
+                        results.push(build_sensor_snapshot(
+                            start_index + results.len(),
+                            &label,
+                            Some(temp_c),
+                            None,
+                            ts,
+                            SOURCE_PDH_THERMAL,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // SAFETY: Always close the opened PDH query handle.
+        unsafe {
+            PdhCloseQuery(query);
+        }
+
+        if !results.is_empty() {
+            break;
+        }
+    }
+
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +392,15 @@ mod tests {
         assert_eq!(s.unit, "°C");
         assert_eq!(s.limit_value, Some(82.0));
         assert_eq!(s.availability, Availability::Available);
+    }
+
+    #[test]
+    fn pdh_thermal_zone_conversion_handles_high_precision_and_invalid() {
+        // 3232 tenths of Kelvin = 323.2 K = 50.05 C -> 50.1 C
+        assert_eq!(convert_pdh_thermal_zone_to_c(3232.0, true), Some(50.1));
+        // 325 K = 51.85 C -> 51.9 C
+        assert_eq!(convert_pdh_thermal_zone_to_c(325.0, false), Some(51.9));
+        assert_eq!(convert_pdh_thermal_zone_to_c(0.0, true), None);
+        assert_eq!(convert_pdh_thermal_zone_to_c(f64::NAN, true), None);
     }
 }

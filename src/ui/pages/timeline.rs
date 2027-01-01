@@ -1,4 +1,4 @@
-//! Timeline, Hardware Inventory & Diffs, and Session Comparison page.
+//! Timeline Events, Hardware Inventory & Diffs, and Session Comparison page.
 
 use chrono::Utc;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
@@ -7,10 +7,11 @@ use crate::models::{
     ComponentType, InventoryChangeType, SessionCompareRequest, SessionSummary, Severity,
 };
 use crate::ui::app::HardwareScopeApp;
-use crate::ui::components::{
-    format_relative_time, info_banner, kv_row, section_header, severity_badge,
+use crate::ui::components::{format_relative_time, kv_row, severity_badge};
+use crate::ui::pages::{
+    action_button, card, mask_serial, micro_heading, pill_button, quiet_footnote, segmented_track,
+    subcard,
 };
-use crate::ui::pages::{action_button, card, mask_serial, pill_button, subcard};
 use crate::ui::theme::ThemePalette;
 
 fn component_name(c: ComponentType) -> &'static str {
@@ -60,9 +61,12 @@ fn render_session_column(summary: &SessionSummary, theme: &ThemePalette) -> Div 
                 .flex()
                 .items_center()
                 .justify_between()
+                .pb_1()
+                .border_b_1()
+                .border_color(theme.border)
                 .child(
                     div()
-                        .text_sm()
+                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(summary.label.clone()),
@@ -156,13 +160,7 @@ pub fn render(
     };
     let comparison = app.backend.compare_sessions(&compare_req).ok();
 
-    let mut page = div().flex().flex_col().gap_5().w_full();
-
-    page = page.child(section_header(
-        "Timeline, Inventory Diffs & Session Comparison",
-        "Persisted local alerts, hardware change detection, and side-by-side window metrics",
-        &theme,
-    ));
+    let mut page = div().flex().flex_col().gap_4().w_full();
 
     // 1. Chronological Timeline Events
     const SEV_FILTERS: &[(Option<Severity>, &str)] = &[
@@ -190,45 +188,48 @@ pub fn render(
             .items_center()
             .justify_between()
             .gap_3()
+            .child(micro_heading(
+                format!("TIMELINE EVENTS ({})", filtered_events.len()),
+                &theme,
+            ))
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(format!(
-                        "Chronological Timeline Events ({})",
-                        filtered_events.len()
-                    )),
-            )
-            .child(div().flex().flex_wrap().items_center().gap_1().children(
-                SEV_FILTERS.iter().enumerate().map(|(idx, (sev, label))| {
-                    let sev = *sev;
-                    pill_button(
-                        ("timeline-sev", idx),
-                        *label,
-                        severity_filter == sev,
-                        &theme,
-                    )
-                    .on_click(cx.listener(move |app, _ev, _window, cx| {
-                        app.ui.timeline_severity_filter = sev;
-                        cx.notify();
-                    }))
-                }),
-            )),
+                segmented_track(&theme).children(SEV_FILTERS.iter().enumerate().map(
+                    |(idx, (sev, label))| {
+                        let sev = *sev;
+                        pill_button(
+                            ("timeline-sev", idx),
+                            *label,
+                            severity_filter == sev,
+                            &theme,
+                        )
+                        .on_click(cx.listener(
+                            move |app, _ev, _window, cx| {
+                                app.ui.timeline_severity_filter = sev;
+                                cx.notify();
+                            },
+                        ))
+                    },
+                )),
+            ),
     );
 
     if filtered_events.is_empty() {
         timeline_card = timeline_card.child(
-            subcard(&theme).child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child("No timeline events match this severity filter yet."),
-            ),
+            div()
+                .py_2()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child("No persisted timeline events match this filter yet."),
         );
     } else {
         for ev in filtered_events.iter().take(25) {
-            let mut row = subcard(&theme)
+            let mut row = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_2()
+                .border_t_1()
+                .border_color(theme.border)
                 .child(
                     div()
                         .flex()
@@ -244,7 +245,7 @@ pub fn render(
                                 .child(severity_badge(ev.severity, &theme))
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(ev.title.clone()),
@@ -270,13 +271,19 @@ pub fn render(
                 );
 
             if !ev.evidence.is_empty() {
-                let mut ev_list = div().flex().flex_col().gap_1().pt_1();
+                let mut ev_list = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .pl_3()
+                    .border_l_2()
+                    .border_color(theme.border_strong);
                 for bullet in &ev.evidence {
                     ev_list = ev_list.child(
                         div()
                             .text_xs()
                             .text_color(theme.text_muted)
-                            .child(format!("• {bullet}")),
+                            .child(bullet.clone()),
                     );
                 }
                 row = row.child(ev_list);
@@ -286,7 +293,7 @@ pub fn render(
     }
     page = page.child(timeline_card);
 
-    // 2. Hardware Inventory & Diffs (serial numbers masked by default with Reveal toggle)
+    // 2. Hardware Inventory & Diffs (serials masked by default)
     let mut inv_card = card(&theme).child(
         div()
             .flex()
@@ -294,32 +301,14 @@ pub fn render(
             .items_center()
             .justify_between()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Hardware Inventory & Diffs"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .child("Serial numbers are masked by default and excluded from shared exports unless enabled."),
-                    ),
-            )
+            .child(micro_heading("HARDWARE INVENTORY & DIFFS", &theme))
             .child(
                 action_button(
                     "timeline-toggle-serials",
                     if reveal_serials {
-                        "Hide Serial Numbers"
+                        "Hide Serials"
                     } else {
-                        "Reveal Serial Numbers"
+                        "Reveal Serials"
                     },
                     false,
                     &theme,
@@ -333,18 +322,14 @@ pub fn render(
 
     if let Some(report) = inventory {
         if !report.diffs.is_empty() {
-            let mut diffs_box = div().flex().flex_col().gap_2().child(
+            let mut diffs_box = div().flex().flex_col().gap_1().child(
                 div()
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(format!(
-                        "Detected Hardware Changes ({})",
-                        report.diffs.len()
-                    )),
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_secondary)
+                    .child(format!("Detected changes ({})", report.diffs.len())),
             );
-
-            for diff in report.diffs.iter().take(15) {
+            for diff in report.diffs.iter().take(12) {
                 let (tag, fg, bg) = match diff.change_type {
                     InventoryChangeType::Added => {
                         ("Added", theme.status_normal, theme.status_normal_bg)
@@ -357,64 +342,57 @@ pub fn render(
                     }
                 };
                 diffs_box = diffs_box.child(
-                    subcard(&theme)
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .text_xs()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
                                 .gap_2()
                                 .child(
                                     div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py(px(2.0))
-                                                .rounded_sm()
-                                                .bg(bg)
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(fg)
-                                                .child(tag),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(format!(
-                                                    "{}: {}",
-                                                    component_name(diff.component),
-                                                    diff.item_name
-                                                )),
-                                        ),
+                                        .px_2()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .bg(bg)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(tag),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme.text_muted)
-                                        .child(format_relative_time(diff.timestamp_ms)),
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .child(format!(
+                                            "{}: {}",
+                                            component_name(diff.component),
+                                            diff.item_name
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(theme.text_secondary)
+                                        .child(diff.summary.clone()),
                                 ),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(diff.summary.clone()),
+                                .text_color(theme.text_muted)
+                                .child(format_relative_time(diff.timestamp_ms)),
                         ),
                 );
             }
             inv_card = inv_card.child(diffs_box);
-        } else {
-            inv_card = inv_card.child(div().text_xs().text_color(theme.text_muted).child(
-                "No hardware additions, removals, or spec changes detected since baseline capture.",
-            ));
         }
 
-        // Inventory table
         if !report.items.is_empty() {
             inv_card = inv_card.child(
                 div()
@@ -424,15 +402,14 @@ pub fn render(
                     .pt_2()
                     .pb_1()
                     .border_b_1()
-                    .border_color(theme.border_strong)
+                    .border_color(theme.border)
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_muted)
-                    .child(div().w(px(80.0)).child("Type"))
-                    .child(div().flex_1().child("Device / Component"))
-                    .child(div().w(px(170.0)).child("Serial Number"))
-                    .child(div().w(px(180.0)).child("Key Specs"))
-                    .child(div().w(px(95.0)).text_right().child("Last Seen")),
+                    .child(div().w(px(76.0)).child("Type"))
+                    .child(div().flex_1().child("Component"))
+                    .child(div().w(px(160.0)).child("Serial"))
+                    .child(div().w(px(180.0)).child("Specs"))
+                    .child(div().w(px(90.0)).text_right().child("Seen")),
             );
 
             for item in &report.items {
@@ -454,7 +431,7 @@ pub fn render(
                         .text_xs()
                         .child(
                             div()
-                                .w(px(80.0))
+                                .w(px(76.0))
                                 .text_color(theme.text_secondary)
                                 .child(component_name(item.component)),
                         )
@@ -468,7 +445,7 @@ pub fn render(
                         )
                         .child(
                             div()
-                                .w(px(170.0))
+                                .w(px(160.0))
                                 .text_color(if reveal_serials && item.serial_number.is_some() {
                                     theme.text_primary
                                 } else {
@@ -490,7 +467,7 @@ pub fn render(
                         )
                         .child(
                             div()
-                                .w(px(95.0))
+                                .w(px(90.0))
                                 .text_right()
                                 .text_color(theme.text_muted)
                                 .child(format_relative_time(item.last_seen_ms)),
@@ -498,6 +475,10 @@ pub fn render(
                 );
             }
         }
+        inv_card = inv_card.child(quiet_footnote(
+            "Serial numbers remain masked on screen by default and are redacted from shared exports unless opted in.",
+            &theme,
+        ));
     } else {
         inv_card = inv_card.child(
             div()
@@ -508,7 +489,7 @@ pub fn render(
     }
     page = page.child(inv_card);
 
-    // 3. Session Comparison panel with presets (Last 30m vs Prior 30m, Last 1h vs Prior 1h)
+    // 3. Session Comparison panel
     let mut cmp_card = card(&theme).child(
         div()
             .flex()
@@ -516,27 +497,9 @@ pub fn render(
             .items_center()
             .justify_between()
             .gap_3()
+            .child(micro_heading("SESSION COMPARISON", &theme))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Session Comparison"),
-                    )
-                    .child(div().text_xs().text_color(theme.text_secondary).child(
-                        "Side-by-side average readings, deltas, and power/workload condition notes",
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
+                segmented_track(&theme)
                     .child(
                         pill_button(
                             "cmp-preset-30m",
@@ -576,50 +539,48 @@ pub fn render(
                     .child(render_session_column(&cmp.session_b, &theme)),
             )
             .child(
-                subcard(&theme).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .text_xs()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("Window Deltas (Recent − Prior):"),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme.chart_cpu)
-                                .child(format!("CPU: {}", format_delta(cmp.cpu_delta_pct, "%"))),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme.chart_ram)
-                                .child(format!("RAM: {}", format_delta(cmp.ram_delta_pct, "%"))),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme.chart_gpu)
-                                .child(format!("GPU: {}", format_delta(cmp.gpu_delta_pct, "%"))),
-                        )
-                        .child(div().text_color(theme.chart_battery).child(format!(
-                            "Discharge: {}",
-                            format_delta(cmp.discharge_delta_w, " W")
-                        ))),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(theme.bg_surface_alt)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child("Deltas (Recent − Prior)"),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.chart_cpu)
+                            .child(format!("CPU {}", format_delta(cmp.cpu_delta_pct, "%"))),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.chart_ram)
+                            .child(format!("RAM {}", format_delta(cmp.ram_delta_pct, "%"))),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.chart_gpu)
+                            .child(format!("GPU {}", format_delta(cmp.gpu_delta_pct, "%"))),
+                    )
+                    .child(div().text_color(theme.chart_battery).child(format!(
+                        "Draw {}",
+                        format_delta(cmp.discharge_delta_w, " W")
+                    ))),
             );
 
         if !cmp.notes.is_empty() {
-            cmp_card = cmp_card.child(info_banner(
-                "Power & Workload Comparison Notes",
-                cmp.notes.join(" "),
-                theme.status_info,
-                theme.status_info_bg,
-                &theme,
-            ));
+            cmp_card = cmp_card.child(quiet_footnote(cmp.notes.join(" "), &theme));
         }
     } else {
         cmp_card = cmp_card.child(

@@ -1,17 +1,18 @@
-//! Reusable telemetry card primitives (`metric_card_shell` and `surface_card`).
+//! Clean native-instrument telemetry card primitives (`metric_card_shell` and `surface_card`).
 
 use gpui::{div, prelude::*, px, Div, FontWeight, Rgba, SharedString};
 
 use crate::models::{Availability, HealthStatus};
-use crate::ui::components::badges::{availability_pill, status_badge};
+use crate::ui::components::badges::status_badge;
+use crate::ui::components::formatters::unavailable_label;
 use crate::ui::theme::ThemePalette;
 
-/// Basic bordered card surface matching the active `ThemePalette`.
+/// Crisp bordered card surface matching the active `ThemePalette`.
 pub fn surface_card(theme: &ThemePalette) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
         .p_4()
         .rounded_lg()
         .bg(theme.bg_surface)
@@ -19,10 +20,15 @@ pub fn surface_card(theme: &ThemePalette) -> Div {
         .border_color(theme.border)
 }
 
-/// Precision hardware-instrument metric card returning a plain `Div`.
+/// Calm, native hardware-instrument metric card returning a plain `Div`.
 ///
-/// Pages can attach `.id(...)` + `.on_click(...)` for drilldown navigation or append
-/// child elements (progress bars, sparklines, sub-metrics) cleanly.
+/// Designed for generous breathing room and zero visual clutter:
+/// - Small quiet title + subtle 6px subsystem dot on top row (status micro-badge only when present)
+/// - Large crisp hero numeral (`28px` bold primary ink; muted ink when unavailable)
+/// - Concise secondary metric line and quiet metadata provenance (no bordered pill soup)
+///
+/// Pages can attach `.id(...)` + `.on_click(...)` or append child elements (progress bars,
+/// mini sparklines, detail rows) cleanly.
 #[allow(clippy::too_many_arguments)]
 pub fn metric_card_shell(
     title: impl Into<SharedString>,
@@ -51,24 +57,24 @@ pub fn metric_card_shell(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(7.0))
                 .min_w(px(0.0))
                 .child(
                     div()
-                        .w(px(3.0))
-                        .h(px(14.0))
+                        .w(px(6.0))
+                        .h(px(6.0))
                         .rounded_full()
                         .bg(if is_available {
                             accent
                         } else {
-                            theme.status_unknown
+                            theme.text_muted
                         })
                         .flex_none(),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_secondary)
                         .truncate()
                         .child(title.into()),
@@ -78,13 +84,19 @@ pub fn metric_card_shell(
     if let Some(health) = status {
         header = header.child(status_badge(health, None, theme));
     } else if !is_available {
-        header = header.child(availability_pill(avail, None, theme));
+        header = header.child(
+            div()
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .whitespace_nowrap()
+                .child(unavailable_label(avail)),
+        );
     }
 
     let mut card = div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(px(6.0))
         .p_4()
         .rounded_lg()
         .bg(theme.bg_surface)
@@ -93,7 +105,7 @@ pub fn metric_card_shell(
         .child(header)
         .child(
             div()
-                .text_2xl()
+                .text_size(px(28.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(value_color)
                 .child(value.into()),
@@ -106,11 +118,10 @@ pub fn metric_card_shell(
     if let Some(src) = source.map(str::trim).filter(|s| !s.is_empty()) {
         card = card.child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pt_1()
-                .child(availability_pill(avail, Some(src), theme)),
+                .pt(px(2.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .child(src.to_string()),
         );
     }
 

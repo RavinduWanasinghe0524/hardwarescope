@@ -1,4 +1,4 @@
-//! Compact floating desktop mini widget window with live telemetry, opacity, lock, and metric toggles.
+//! Sleek compact floating desktop HUD widget directly surfacing live metrics and battery health.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,11 +20,20 @@ pub const CANONICAL_WIDGET_METRICS: &[(&str, &str)] = &[
     ("gpu_usage", "GPU"),
     ("gpu_temp", "GPU °C"),
     ("drive_temp", "SSD °C"),
-    ("battery_charge", "BAT"),
-    ("battery_discharge", "PWR"),
+    ("battery_charge", "Battery"),
+    ("battery_health", "Bat Hlth"),
+    ("battery_discharge", "Power"),
 ];
 
-/// Compact floating GPUI window showing customizable live hardware telemetry.
+struct ResolvedTile {
+    label: &'static str,
+    value: String,
+    secondary: Option<String>,
+    available: bool,
+    accent: Rgba,
+}
+
+/// Compact floating GPUI HUD showing customizable live hardware telemetry.
 pub struct MiniWidget {
     backend: Arc<SharedBackend>,
     snapshot: Option<HardwareSnapshot>,
@@ -106,79 +115,106 @@ impl MiniWidget {
         }
     }
 
-    fn resolve_metric(
-        &self,
-        key: &str,
-        theme: &ThemePalette,
-    ) -> (&'static str, String, bool, Rgba) {
+    fn resolve_metric(&self, key: &str, theme: &ThemePalette) -> ResolvedTile {
         let Some(snap) = self.snapshot.as_ref() else {
             let label = CANONICAL_WIDGET_METRICS
                 .iter()
                 .find(|(k, _)| *k == key)
                 .map(|(_, l)| *l)
                 .unwrap_or("Metric");
-            return (label, "—".to_string(), false, theme.status_unknown);
+            return ResolvedTile {
+                label,
+                value: "—".to_string(),
+                secondary: None,
+                available: false,
+                accent: theme.status_unknown,
+            };
         };
 
         match key {
             "cpu_usage" => {
                 let r = &snap.cpu.total_usage_pct;
                 let avail = r.availability == Availability::Available && r.value.is_some();
-                (
-                    "CPU",
-                    format_percent(r.value, r.availability),
-                    avail,
-                    theme.chart_cpu,
-                )
+                let secondary = if snap.cpu.temperature_c.availability == Availability::Available
+                    && snap.cpu.temperature_c.value.is_some()
+                {
+                    Some(format_temp(
+                        snap.cpu.temperature_c.value,
+                        snap.cpu.temperature_c.availability,
+                    ))
+                } else {
+                    None
+                };
+                ResolvedTile {
+                    label: "CPU",
+                    value: format_percent(r.value, r.availability),
+                    secondary,
+                    available: avail,
+                    accent: theme.chart_cpu,
+                }
             }
             "ram_usage" => {
                 let r = &snap.ram.usage_pct;
                 let avail = r.availability == Availability::Available && r.value.is_some();
-                (
-                    "RAM",
-                    format_percent(r.value, r.availability),
-                    avail,
-                    theme.chart_ram,
-                )
+                ResolvedTile {
+                    label: "RAM",
+                    value: format_percent(r.value, r.availability),
+                    secondary: None,
+                    available: avail,
+                    accent: theme.chart_ram,
+                }
             }
             "gpu_usage" => match snap.gpus.first() {
                 Some(gpu) => {
                     let r = &gpu.utilization_pct;
                     let avail = r.availability == Availability::Available && r.value.is_some();
-                    (
-                        "GPU",
-                        format_percent(r.value, r.availability),
-                        avail,
-                        theme.chart_gpu,
-                    )
+                    let secondary = if gpu.temperature_c.availability == Availability::Available
+                        && gpu.temperature_c.value.is_some()
+                    {
+                        Some(format_temp(
+                            gpu.temperature_c.value,
+                            gpu.temperature_c.availability,
+                        ))
+                    } else {
+                        None
+                    };
+                    ResolvedTile {
+                        label: "GPU",
+                        value: format_percent(r.value, r.availability),
+                        secondary,
+                        available: avail,
+                        accent: theme.chart_gpu,
+                    }
                 }
-                None => (
-                    "GPU",
-                    unavailable_label(Availability::Unavailable).to_string(),
-                    false,
-                    theme.chart_gpu,
-                ),
+                None => ResolvedTile {
+                    label: "GPU",
+                    value: unavailable_label(Availability::Unavailable).to_string(),
+                    secondary: None,
+                    available: false,
+                    accent: theme.chart_gpu,
+                },
             },
             "gpu_temp" => match snap.gpus.first() {
                 Some(gpu) => {
                     let r = &gpu.temperature_c;
                     let avail = r.availability == Availability::Available && r.value.is_some();
-                    (
-                        "GPU °C",
-                        format_temp(r.value, r.availability),
-                        avail,
-                        theme.chart_gpu,
-                    )
+                    ResolvedTile {
+                        label: "GPU °C",
+                        value: format_temp(r.value, r.availability),
+                        secondary: None,
+                        available: avail,
+                        accent: theme.chart_gpu,
+                    }
                 }
-                None => (
-                    "GPU °C",
-                    unavailable_label(Availability::Unavailable).to_string(),
-                    false,
-                    theme.chart_gpu,
-                ),
+                None => ResolvedTile {
+                    label: "GPU °C",
+                    value: unavailable_label(Availability::Unavailable).to_string(),
+                    secondary: None,
+                    available: false,
+                    accent: theme.chart_gpu,
+                },
             },
             "drive_temp" => {
-                // Pick hottest available drive temperature; never fabricate 0 °C.
                 let hottest = snap
                     .drives
                     .iter()
@@ -192,61 +228,116 @@ impl MiniWidget {
                     .max_by(|a, b| a.0.total_cmp(&b.0));
 
                 match hottest {
-                    Some((val, avail)) => (
-                        "SSD °C",
-                        format_temp(Some(val), avail),
-                        true,
-                        theme.chart_storage,
-                    ),
+                    Some((val, avail)) => ResolvedTile {
+                        label: "SSD °C",
+                        value: format_temp(Some(val), avail),
+                        secondary: None,
+                        available: true,
+                        accent: theme.chart_storage,
+                    },
                     None => {
                         let fallback_avail = snap
                             .drives
                             .first()
                             .map(|d| d.temperature_c.availability)
                             .unwrap_or(Availability::Unavailable);
-                        (
-                            "SSD °C",
-                            unavailable_label(fallback_avail).to_string(),
-                            false,
-                            theme.chart_storage,
-                        )
+                        ResolvedTile {
+                            label: "SSD °C",
+                            value: unavailable_label(fallback_avail).to_string(),
+                            secondary: None,
+                            available: false,
+                            accent: theme.chart_storage,
+                        }
                     }
                 }
             }
             "battery_charge" => {
                 if !snap.battery.present {
-                    ("BAT", "AC".to_string(), false, theme.chart_battery)
+                    ResolvedTile {
+                        label: "BAT",
+                        value: "AC".to_string(),
+                        secondary: Some("Desktop".to_string()),
+                        available: false,
+                        accent: theme.chart_battery,
+                    }
                 } else {
                     let r = &snap.battery.charge_pct;
                     let avail = r.availability == Availability::Available && r.value.is_some();
-                    (
-                        "BAT",
-                        format_percent(r.value, r.availability),
-                        avail,
-                        theme.chart_battery,
-                    )
+                    // Directly surface Battery Capacity Health % alongside Charge % on the HUD.
+                    let health_sub = if snap.battery.capacity_health_pct.availability
+                        == Availability::Available
+                    {
+                        snap.battery
+                            .capacity_health_pct
+                            .value
+                            .filter(|v| v.is_finite())
+                            .map(|h| format!("{h:.0}% health"))
+                    } else {
+                        None
+                    };
+                    ResolvedTile {
+                        label: "BAT",
+                        value: format_percent(r.value, r.availability),
+                        secondary: health_sub,
+                        available: avail,
+                        accent: theme.chart_battery,
+                    }
+                }
+            }
+            "battery_health" => {
+                if !snap.battery.present {
+                    ResolvedTile {
+                        label: "BAT HLTH",
+                        value: "AC".to_string(),
+                        secondary: None,
+                        available: false,
+                        accent: theme.chart_battery,
+                    }
+                } else {
+                    let r = &snap.battery.capacity_health_pct;
+                    let avail = r.availability == Availability::Available && r.value.is_some();
+                    let accent = match r.value {
+                        Some(h) if avail && h < 60.0 => theme.status_warning,
+                        Some(h) if avail && h < 80.0 => theme.status_attention,
+                        _ => theme.chart_battery,
+                    };
+                    ResolvedTile {
+                        label: "BAT HLTH",
+                        value: format_percent(r.value, r.availability),
+                        secondary: None,
+                        available: avail,
+                        accent,
+                    }
                 }
             }
             "battery_discharge" => {
                 if !snap.battery.present {
-                    ("PWR", "AC".to_string(), false, theme.chart_battery)
+                    ResolvedTile {
+                        label: "PWR",
+                        value: "AC".to_string(),
+                        secondary: None,
+                        available: false,
+                        accent: theme.chart_battery,
+                    }
                 } else {
                     let r = &snap.battery.discharge_rate_w;
                     let avail = r.availability == Availability::Available && r.value.is_some();
-                    (
-                        "PWR",
-                        format_watts(r.value, r.availability),
-                        avail,
-                        theme.chart_battery,
-                    )
+                    ResolvedTile {
+                        label: "PWR",
+                        value: format_watts(r.value, r.availability),
+                        secondary: None,
+                        available: avail,
+                        accent: theme.chart_battery,
+                    }
                 }
             }
-            _ => (
-                "Metric",
-                "Unavailable".to_string(),
-                false,
-                theme.status_unknown,
-            ),
+            _ => ResolvedTile {
+                label: "Metric",
+                value: "Unavailable".to_string(),
+                secondary: None,
+                available: false,
+                accent: theme.status_unknown,
+            },
         }
     }
 }
@@ -270,12 +361,16 @@ impl Render for MiniWidget {
 
         let opacity_pct = format!("{:.0}%", opacity * 100.0);
 
+        // Minimal unobtrusive top bar
         let header = div()
             .flex()
             .items_center()
             .justify_between()
             .gap_2()
             .w_full()
+            .pb(px(4.0))
+            .border_b_1()
+            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -283,15 +378,15 @@ impl Render for MiniWidget {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .w(px(7.0))
-                            .h(px(7.0))
+                            .w(px(6.0))
+                            .h(px(6.0))
                             .rounded_full()
                             .bg(theme.accent)
                             .flex_none(),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("HardwareScope"),
@@ -301,8 +396,7 @@ impl Render for MiniWidget {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    // Opacity -
+                    .gap(px(3.0))
                     .child(
                         div()
                             .id("widget-opacity-down")
@@ -310,11 +404,8 @@ impl Render for MiniWidget {
                             .py(px(1.0))
                             .rounded_sm()
                             .cursor_pointer()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
                             .hover(move |s| s.bg(theme.bg_hover))
-                            .text_xs()
+                            .text_size(px(11.0))
                             .text_color(if locked {
                                 theme.text_muted
                             } else {
@@ -327,11 +418,10 @@ impl Render for MiniWidget {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(10.0))
                             .text_color(theme.text_muted)
                             .child(opacity_pct),
                     )
-                    // Opacity +
                     .child(
                         div()
                             .id("widget-opacity-up")
@@ -339,11 +429,8 @@ impl Render for MiniWidget {
                             .py(px(1.0))
                             .rounded_sm()
                             .cursor_pointer()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
                             .hover(move |s| s.bg(theme.bg_hover))
-                            .text_xs()
+                            .text_size(px(11.0))
                             .text_color(if locked {
                                 theme.text_muted
                             } else {
@@ -354,7 +441,6 @@ impl Render for MiniWidget {
                                 this.adjust_opacity(0.10, cx);
                             })),
                     )
-                    // Lock / Unlock
                     .child(
                         div()
                             .id("widget-toggle-lock")
@@ -365,16 +451,11 @@ impl Render for MiniWidget {
                             .bg(if locked {
                                 theme.status_attention_bg
                             } else {
-                                theme.bg_surface
-                            })
-                            .border_1()
-                            .border_color(if locked {
-                                theme.status_attention
-                            } else {
-                                theme.border
+                                theme.bg_sidebar
                             })
                             .hover(move |s| s.bg(theme.bg_hover))
-                            .text_xs()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if locked {
                                 theme.status_attention
                             } else {
@@ -385,7 +466,6 @@ impl Render for MiniWidget {
                                 this.toggle_lock(cx);
                             })),
                     )
-                    // Focus Dashboard
                     .child(
                         div()
                             .id("widget-open-dashboard")
@@ -393,11 +473,8 @@ impl Render for MiniWidget {
                             .py(px(1.0))
                             .rounded_sm()
                             .cursor_pointer()
-                            .bg(theme.accent_subtle)
-                            .border_1()
-                            .border_color(theme.accent)
-                            .hover(move |s| s.bg(theme.bg_active))
-                            .text_xs()
+                            .hover(move |s| s.bg(theme.bg_hover))
+                            .text_size(px(10.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.accent)
                             .child("Dashboard")
@@ -414,20 +491,16 @@ impl Render for MiniWidget {
                                 cx.activate(true);
                             })),
                     )
-                    // Close Widget
                     .child(
                         div()
                             .id("widget-close")
-                            .px(px(6.0))
+                            .px(px(5.0))
                             .py(px(1.0))
                             .rounded_sm()
                             .cursor_pointer()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
                             .hover(move |s| s.bg(theme.status_warning_bg))
-                            .text_xs()
-                            .text_color(theme.text_secondary)
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
                             .child("×")
                             .on_click(cx.listener(|this, _ev, window, _cx| {
                                 let mut next = this.settings.widget.clone();
@@ -439,64 +512,85 @@ impl Render for MiniWidget {
                     ),
             );
 
-        // Selected live metric tiles
-        let tiles = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .w_full()
-            .children(active_metrics.iter().map(|key| {
-                let (label, value, available, accent) = self.resolve_metric(key, &theme);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w(px(80.0))
-                    .flex_1()
-                    .px_2()
-                    .py(px(6.0))
-                    .rounded_md()
-                    .bg(theme.bg_surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .w(px(3.0))
-                            .h(px(22.0))
-                            .rounded_full()
-                            .bg(if available {
-                                accent
-                            } else {
-                                theme.status_unknown
-                            })
-                            .flex_none(),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_xs().text_color(theme.text_muted).child(label))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(if available {
-                                        theme.text_primary
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .child(value),
-                            ),
-                    )
-            }));
+        // Clean tabular live metric tiles
+        let tiles =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .w_full()
+                .children(active_metrics.iter().map(|key| {
+                    let tile = self.resolve_metric(key, &theme);
+                    let mut col = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(
+                                    div()
+                                        .w(px(5.0))
+                                        .h(px(5.0))
+                                        .rounded_full()
+                                        .bg(if tile.available {
+                                            tile.accent
+                                        } else {
+                                            theme.text_muted
+                                        })
+                                        .flex_none(),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_muted)
+                                        .child(tile.label),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if tile.available {
+                                    theme.text_primary
+                                } else {
+                                    theme.text_muted
+                                })
+                                .child(tile.value),
+                        );
 
-        // Inline metric toggle strip
+                    if let Some(sub) = tile.secondary {
+                        col = col.child(
+                            div()
+                                .text_size(px(10.0))
+                                .text_color(theme.text_secondary)
+                                .child(sub),
+                        );
+                    }
+
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(76.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded_md()
+                        .bg(theme.bg_surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(col)
+                }));
+
+        // Subtle inline metric toggle strip
         let metric_strip = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_1()
-            .pt_1()
+            .gap(px(4.0))
+            .pt(px(5.0))
             .border_t_1()
             .border_color(theme.border)
             .children(CANONICAL_WIDGET_METRICS.iter().enumerate().map(
@@ -512,18 +606,21 @@ impl Render for MiniWidget {
                         .bg(if is_on {
                             theme.accent_subtle
                         } else {
-                            theme.bg_surface_alt
+                            theme.bg_surface
                         })
-                        .border_1()
-                        .border_color(if is_on { theme.accent } else { theme.border })
                         .hover(move |s| s.bg(theme.bg_hover))
-                        .text_xs()
+                        .text_size(px(10.0))
+                        .font_weight(if is_on {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
                         .text_color(if locked {
                             theme.text_muted
                         } else if is_on {
                             theme.accent
                         } else {
-                            theme.text_secondary
+                            theme.text_muted
                         })
                         .child(*short_label)
                         .on_click(cx.listener(move |this, _ev, _window, cx| {
@@ -540,7 +637,7 @@ impl Render for MiniWidget {
             .p_3()
             .gap_2()
             .opacity(opacity)
-            .bg(theme.bg_app)
+            .bg(theme.bg_sidebar)
             .text_color(theme.text_primary)
             .border_1()
             .border_color(theme.border_strong)

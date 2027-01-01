@@ -315,4 +315,115 @@ mod tests {
         assert_eq!(power.gpu_total_w.value, None);
         assert!(power.overlap_note.contains("overlap"));
     }
+
+    #[test]
+    #[ignore = "Live hardware diagnostic for local inspection"]
+    fn live_hardware_diagnostic() {
+        let mut reg = ProviderRegistry::new();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let snap = reg.collect_full_snapshot(true);
+        println!("=== CPU ===");
+        println!(
+            "model={} cores={} logical={} usage={:?} ({:?}) clock={:?} ({:?}) temp={:?} ({:?})",
+            snap.cpu.model,
+            snap.cpu.cores,
+            snap.cpu.logical_processors,
+            snap.cpu.total_usage_pct.value,
+            snap.cpu.total_usage_pct.availability,
+            snap.cpu.clock_mhz.value,
+            snap.cpu.clock_mhz.availability,
+            snap.cpu.temperature_c.value,
+            snap.cpu.temperature_c.availability,
+        );
+        println!("=== RAM ===");
+        println!(
+            "total={}GB used={}GB usage={:?}% commit={:?}/{:?} modules={:?}",
+            snap.ram.total_bytes / 1024 / 1024 / 1024,
+            snap.ram.used_bytes / 1024 / 1024 / 1024,
+            snap.ram.usage_pct.value,
+            snap.ram.committed_bytes.value,
+            snap.ram.commit_limit_bytes.value,
+            snap.ram.modules,
+        );
+        println!("=== GPUs ({}) ===", snap.gpus.len());
+        for g in &snap.gpus {
+            println!(
+                "  {} ({}, igpu={}) util={:?} vram={:?}/{:?}MB shared={:?}MB temp={:?}C power={:?}W clock={:?}MHz src={}",
+                g.name,
+                g.vendor,
+                g.is_integrated,
+                g.utilization_pct.value,
+                g.vram_used_mb.value,
+                g.vram_total_mb.value,
+                g.shared_memory_mb.value,
+                g.temperature_c.value,
+                g.power_w.value,
+                g.clock_mhz.value,
+                g.source,
+            );
+        }
+        println!("=== BATTERY ===");
+        println!(
+            "present={} avail={:?} charge={:?}% src={:?} state={:?} rem={:?}m design={:?}mWh full={:?}mWh health={:?}% discharge={:?}W cycles={:?} inc={} note={:?}",
+            snap.battery.present,
+            snap.battery.availability,
+            snap.battery.charge_pct.value,
+            snap.battery.power_source,
+            snap.battery.charging_state,
+            snap.battery.remaining_minutes.value,
+            snap.battery.design_capacity_mwh.value,
+            snap.battery.full_charge_capacity_mwh.value,
+            snap.battery.capacity_health_pct.value,
+            snap.battery.discharge_rate_w.value,
+            snap.battery.cycle_count.value,
+            snap.battery.inconsistent_reading,
+            snap.battery.note,
+        );
+        println!("=== DRIVES ({}) ===", snap.drives.len());
+        for d in &snap.drives {
+            println!(
+                "  {} [{}] iface={} media={} cap={:?} health={:?} ({}) temp={:?}C wear={:?}% poh={:?}h errs={:?} nvme_warn={:?} avail={:?}",
+                d.id,
+                d.model,
+                d.interface_type,
+                d.media_type,
+                d.capacity_bytes,
+                d.health_status,
+                d.health_reason,
+                d.temperature_c.value,
+                d.wear_pct.value,
+                d.power_on_hours.value,
+                d.error_count.value,
+                d.nvme_warning,
+                d.availability,
+            );
+        }
+        println!("=== VOLUMES ({}) ===", snap.volumes.len());
+        for v in &snap.volumes {
+            println!(
+                "  {} label={} fs={} total={}GB free={}GB drive_id={:?}",
+                v.mount_point,
+                v.label,
+                v.file_system,
+                v.total_bytes / 1024 / 1024 / 1024,
+                v.free_bytes / 1024 / 1024 / 1024,
+                v.drive_id,
+            );
+        }
+        println!("=== SENSORS ({}) ===", snap.sensors.len());
+        for s in &snap.sensors {
+            println!(
+                "  {} ({:?}) val={:?} {} limit={:?} avail={:?} src={}",
+                s.name, s.category, s.value, s.unit, s.limit_value, s.availability, s.source
+            );
+        }
+        println!("=== POWER ===");
+        println!(
+            "source={:?} bat_w={:?} cpu_w={:?} gpu_w={:?}",
+            snap.power.power_source,
+            snap.power.battery_discharge_w.value,
+            snap.power.cpu_package_w.value,
+            snap.power.gpu_total_w.value,
+        );
+    }
 }

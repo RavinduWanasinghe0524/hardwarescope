@@ -13,15 +13,16 @@ pub mod timeline;
 
 use chrono::Utc;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Div, ElementId, FontWeight, SharedString, Stateful,
-    Window,
+    div, prelude::*, px, AnyElement, Context, Div, ElementId, FontWeight, Rgba, SharedString,
+    Stateful, Window,
 };
 
 use crate::models::{
-    ChargingState, ComponentType, HistoryQuery, HistoryResolution, HistorySeries, PowerSource,
-    ViewProfile,
+    Availability, ChargingState, ComponentType, HistoryQuery, HistoryResolution, HistorySeries,
+    MetricReading, PowerSource, RamModuleInfo, ViewProfile,
 };
 use crate::ui::app::HardwareScopeApp;
+use crate::ui::components::unavailable_label;
 use crate::ui::state::{NavRoute, SharedBackend};
 use crate::ui::theme::ThemePalette;
 
@@ -45,7 +46,7 @@ pub fn render_active_page(
     }
 }
 
-/// Primary bordered card surface matching the active `ThemePalette`.
+/// Primary clean instrument card surface with crisp 1px hairline border.
 pub(super) fn card(theme: &ThemePalette) -> Div {
     div()
         .flex()
@@ -58,7 +59,7 @@ pub(super) fn card(theme: &ThemePalette) -> Div {
         .border_color(theme.border)
 }
 
-/// Secondary inset card surface for nested stats, sub-tiles, or callouts.
+/// Subtle recessed strip for secondary metrics without nested-card visual clutter.
 pub(super) fn subcard(theme: &ThemePalette) -> Div {
     div()
         .flex()
@@ -71,7 +72,20 @@ pub(super) fn subcard(theme: &ThemePalette) -> Div {
         .border_color(theme.border)
 }
 
-/// Reusable interactive pill button (filter tabs, window selectors, toggles).
+/// Outer track for native segmented controls (window selectors, filters, toggles).
+pub(super) fn segmented_track(theme: &ThemePalette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded_md()
+        .bg(theme.bg_surface_alt)
+        .border_1()
+        .border_color(theme.border)
+}
+
+/// Clean segmented button (used for window selectors, severity filters, category filters, etc.).
 pub(super) fn pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -79,20 +93,24 @@ pub(super) fn pill_button(
     theme: &ThemePalette,
 ) -> Stateful<Div> {
     let hover_bg = if active {
-        theme.bg_active
+        theme.bg_surface
     } else {
         theme.bg_hover
     };
     div()
         .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
+        .px_2()
+        .py(px(4.0))
+        .rounded_sm()
         .cursor_pointer()
-        .border_1()
-        .border_color(if active { theme.accent } else { theme.border })
         .bg(if active {
-            theme.accent_subtle
+            theme.bg_surface
+        } else {
+            theme.bg_surface_alt
+        })
+        .border_1()
+        .border_color(if active {
+            theme.border_strong
         } else {
             theme.bg_surface_alt
         })
@@ -104,14 +122,14 @@ pub(super) fn pill_button(
             FontWeight::MEDIUM
         })
         .text_color(if active {
-            theme.accent
+            theme.text_primary
         } else {
             theme.text_secondary
         })
         .child(label.into())
 }
 
-/// Action button styled with either primary teal accent or secondary surface styling.
+/// Crisp action button styled with either accent primary or quiet ghost/secondary styling.
 pub(super) fn action_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -126,7 +144,7 @@ pub(super) fn action_button(
     div()
         .id(id)
         .px_3()
-        .py(px(6.0))
+        .py(px(5.0))
         .rounded_md()
         .cursor_pointer()
         .border_1()
@@ -138,7 +156,7 @@ pub(super) fn action_button(
         .bg(if primary {
             theme.accent
         } else {
-            theme.bg_surface_alt
+            theme.bg_surface
         })
         .hover(move |s| s.bg(hover_bg))
         .text_xs()
@@ -149,6 +167,54 @@ pub(super) fn action_button(
             theme.text_primary
         })
         .child(label.into())
+}
+
+/// Compact borderless metric cell (muted label above, crisp tabular value below).
+pub(super) fn stat_cell(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    value_color: Rgba,
+    theme: &ThemePalette,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .min_w(px(90.0))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(value_color)
+                .child(value.into()),
+        )
+}
+
+/// Quiet, understated methodology or honesty footnote (replaces loud full-width AI alert boxes).
+pub(super) fn quiet_footnote(text: impl Into<SharedString>, theme: &ThemePalette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_1()
+        .text_xs()
+        .text_color(theme.text_muted)
+        .child(text.into())
+}
+
+/// Small muted section label used above horizontal metric strips or tables.
+pub(super) fn micro_heading(text: impl Into<SharedString>, theme: &ThemePalette) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text_muted)
+        .child(text.into())
 }
 
 /// Clean placeholder shown while the first live telemetry snapshot is being collected.
@@ -162,14 +228,14 @@ pub(super) fn loading_placeholder(title: &str, theme: &ThemePalette) -> AnyEleme
             card(theme)
                 .child(
                     div()
-                        .text_lg()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(title.to_string()),
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_xs()
                         .text_color(theme.text_secondary)
                         .child("Collecting initial hardware telemetry snapshot locally..."),
                 ),
@@ -209,7 +275,7 @@ pub(super) fn query_history(
         })
 }
 
-/// Renders a 15m / 1h / 6h history window selector bound to `app.ui.history_window_mins`.
+/// Renders a clean segmented 15m / 1h / 6h history window selector bound to `app.ui.history_window_mins`.
 pub(super) fn history_window_selector(
     id_prefix: &'static str,
     active_mins: u32,
@@ -217,20 +283,16 @@ pub(super) fn history_window_selector(
     cx: &mut Context<HardwareScopeApp>,
 ) -> Div {
     const WINDOWS: &[(u32, &str)] = &[(15, "15m"), (60, "1h"), (360, "6h")];
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(WINDOWS.iter().enumerate().map(|(idx, (mins, label))| {
-            let mins = *mins;
-            let is_active = active_mins == mins;
-            pill_button((id_prefix, idx), *label, is_active, &theme).on_click(cx.listener(
-                move |app, _ev, _window, cx| {
-                    app.ui.history_window_mins = mins;
-                    cx.notify();
-                },
-            ))
-        }))
+    segmented_track(&theme).children(WINDOWS.iter().enumerate().map(|(idx, (mins, label))| {
+        let mins = *mins;
+        let is_active = active_mins == mins;
+        pill_button((id_prefix, idx), *label, is_active, &theme).on_click(cx.listener(
+            move |app, _ev, _window, cx| {
+                app.ui.history_window_mins = mins;
+                cx.notify();
+            },
+        ))
+    }))
 }
 
 pub(super) fn profile_label(profile: ViewProfile) -> &'static str {
@@ -243,28 +305,10 @@ pub(super) fn profile_label(profile: ViewProfile) -> &'static str {
     }
 }
 
-pub(super) fn profile_description(profile: ViewProfile) -> &'static str {
-    match profile {
-        ViewProfile::Everyday => "Balanced view of CPU, memory, storage health, GPU, and battery.",
-        ViewProfile::Laptop => {
-            "Prioritizes battery charge, discharge draw, and thermal efficiency."
-        }
-        ViewProfile::Gaming => {
-            "Prioritizes GPU load, VRAM, thermals, and CPU frame-pacing headroom."
-        }
-        ViewProfile::Storage => {
-            "Prioritizes SSD/NVMe health, temperatures, throughput, and free space."
-        }
-        ViewProfile::Developer => {
-            "Prioritizes multi-core CPU saturation, RAM commit charge, and disk I/O."
-        }
-    }
-}
-
 pub(super) fn power_source_label(source: PowerSource) -> &'static str {
     match source {
         PowerSource::Ac => "AC Power",
-        PowerSource::Battery => "Battery (DC)",
+        PowerSource::Battery => "Battery",
         PowerSource::Unknown => "Unknown",
     }
 }
@@ -274,9 +318,81 @@ pub(super) fn charging_state_label(state: ChargingState) -> &'static str {
         ChargingState::Charging => "Charging",
         ChargingState::Discharging => "Discharging",
         ChargingState::Full => "Full",
-        ChargingState::Idle => "Idle / Plugged In",
+        ChargingState::Idle => "Plugged In",
         ChargingState::NotPresent => "Not Present",
         ChargingState::Unknown => "Unknown",
+    }
+}
+
+/// Formats an integer with comma thousands separators (e.g. `43600` -> `"43,600"`).
+pub(super) fn format_comma_u64(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Formats a battery capacity `MetricReading` in mWh as `"43.6 Wh (43,600 mWh)"` or honest unavailable text.
+pub(super) fn format_mwh_detailed(reading: &MetricReading) -> String {
+    if reading.availability != Availability::Available {
+        return unavailable_label(reading.availability).to_string();
+    }
+    match reading.value {
+        Some(mwh) if mwh.is_finite() && mwh > 0.0 => {
+            format!(
+                "{:.1} Wh ({} mWh)",
+                mwh / 1000.0,
+                format_comma_u64(mwh.round() as u64)
+            )
+        }
+        _ => unavailable_label(reading.availability).to_string(),
+    }
+}
+
+/// Formats a pair of full/design battery capacities as `"43.6 / 50.0 Wh"` when both are available.
+pub(super) fn format_wh_pair(full: &MetricReading, design: &MetricReading) -> String {
+    match (
+        full.availability,
+        full.value,
+        design.availability,
+        design.value,
+    ) {
+        (Availability::Available, Some(f), Availability::Available, Some(d))
+            if f.is_finite() && d.is_finite() && f > 0.0 && d > 0.0 =>
+        {
+            format!("{:.1} / {:.1} Wh", f / 1000.0, d / 1000.0)
+        }
+        (Availability::Available, Some(f), _, _) if f.is_finite() && f > 0.0 => {
+            format!("{:.1} Wh full", f / 1000.0)
+        }
+        (_, _, Availability::Available, Some(d)) if d.is_finite() && d > 0.0 => {
+            format!("{:.1} Wh design", d / 1000.0)
+        }
+        _ => unavailable_label(full.availability).to_string(),
+    }
+}
+
+/// Summarizes detected SMBIOS RAM DIMMs concisely (e.g. `"2× DDR5 · 4800 MT/s"`).
+pub(super) fn format_dimm_summary(modules: &[RamModuleInfo]) -> Option<String> {
+    if modules.is_empty() {
+        return None;
+    }
+    let count = modules.len();
+    let mem_type = modules
+        .iter()
+        .find_map(|m| m.memory_type.as_deref())
+        .filter(|s| !s.trim().is_empty());
+    let speed = modules.iter().find_map(|m| m.speed_mhz).filter(|&s| s > 0);
+    match (mem_type, speed) {
+        (Some(t), Some(s)) => Some(format!("{count}× {t} · {s} MT/s")),
+        (Some(t), None) => Some(format!("{count}× {t}")),
+        (None, Some(s)) => Some(format!("{count} DIMMs · {s} MT/s")),
+        (None, None) => Some(format!("{count} DIMM module(s)")),
     }
 }
 
@@ -291,7 +407,7 @@ pub(super) fn mask_serial(serial: Option<&str>, reveal: bool) -> String {
                 "•••• (hidden)".to_string()
             } else {
                 let tail: String = chars[chars.len() - 4..].iter().collect();
-                format!("••••••{tail} (masked)")
+                format!("••••••{tail}")
             }
         }
     }

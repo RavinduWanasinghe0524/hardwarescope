@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, size, App, Bounds, Context, FontWeight, Render, TitlebarOptions, Window,
-    WindowBounds, WindowKind, WindowOptions,
+    div, prelude::*, px, size, App, Bounds, Context, FontWeight, Render, Rgba, TitlebarOptions,
+    Window, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_platform::application;
 use tracing::{info, warn};
@@ -29,6 +29,46 @@ const VIEW_PROFILES: &[(ViewProfile, &str)] = &[
     (ViewProfile::Storage, "Storage"),
     (ViewProfile::Developer, "Developer"),
 ];
+
+const NAV_MONITOR: &[NavRoute] = &[
+    NavRoute::Overview,
+    NavRoute::Cpu,
+    NavRoute::Gpu,
+    NavRoute::Ram,
+    NavRoute::Storage,
+    NavRoute::Battery,
+    NavRoute::Sensors,
+];
+
+const NAV_ANALYSIS: &[NavRoute] = &[NavRoute::Explain, NavRoute::Timeline];
+
+const NAV_SYSTEM: &[NavRoute] = &[NavRoute::Settings];
+
+fn sidebar_label(route: NavRoute) -> &'static str {
+    match route {
+        NavRoute::Overview => "Overview",
+        NavRoute::Cpu => "CPU",
+        NavRoute::Gpu => "GPU",
+        NavRoute::Ram => "Memory",
+        NavRoute::Storage => "Storage",
+        NavRoute::Battery => "Battery",
+        NavRoute::Sensors => "Sensors",
+        NavRoute::Explain => "Insights",
+        NavRoute::Timeline => "Timeline",
+        NavRoute::Settings => "Settings",
+    }
+}
+
+fn route_accent(route: NavRoute, theme: &ThemePalette) -> Rgba {
+    match route {
+        NavRoute::Cpu => theme.chart_cpu,
+        NavRoute::Gpu => theme.chart_gpu,
+        NavRoute::Ram => theme.chart_ram,
+        NavRoute::Storage => theme.chart_storage,
+        NavRoute::Battery => theme.chart_battery,
+        _ => theme.accent,
+    }
+}
 
 /// Main HardwareScope dashboard window root view.
 pub struct HardwareScopeApp {
@@ -147,10 +187,10 @@ impl HardwareScopeApp {
         }
 
         let backend = Arc::clone(&self.backend);
-        let bounds = Bounds::centered(None, size(px(380.0), px(188.0)), cx);
+        let bounds = Bounds::centered(None, size(px(400.0), px(188.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(320.0), px(160.0))),
+            window_min_size: Some(size(px(330.0), px(156.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some("HardwareScope Mini".into()),
                 appears_transparent: true,
@@ -194,7 +234,7 @@ impl Render for HardwareScopeApp {
             .any(|w| w.downcast::<MiniWidget>().is_some());
         self.ui.widget_open = widget_is_open;
 
-        // Compute sidebar alert indicators from live snapshot.
+        // Subtle sidebar indicators only when actionable.
         let storage_alert = self.snapshot.as_ref().and_then(|snap| {
             if snap
                 .drives
@@ -222,8 +262,8 @@ impl Render for HardwareScopeApp {
         let last_sample_label = self
             .snapshot
             .as_ref()
-            .map(|snap| format!("Updated {}", format_relative_time(snap.timestamp_ms)))
-            .unwrap_or_else(|| "Collecting telemetry...".to_string());
+            .map(|snap| format_relative_time(snap.timestamp_ms))
+            .unwrap_or_else(|| "starting".to_string());
 
         let status_banner = self.ui.status_banner.clone();
         let show_export_modal = self.ui.export_modal_open;
@@ -236,64 +276,220 @@ impl Render for HardwareScopeApp {
             None
         };
 
+        // Clean geometric 24x24 app emblem (3 vertical instrument bars) + title + live dot.
         let sidebar_header = div()
             .flex()
-            .flex_col()
-            .gap_2()
-            .px_2()
-            .pt_2()
-            .pb_3()
-            .mb_1()
+            .items_center()
+            .justify_between()
+            .h(px(52.0))
+            .px_3()
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(9.0))
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .items_end()
                             .justify_center()
-                            .w(px(30.0))
-                            .h(px(30.0))
+                            .gap(px(2.0))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .pb(px(5.0))
                             .rounded_md()
                             .bg(theme.accent)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_on_accent)
                             .flex_none()
-                            .child("HS"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child("HardwareScope"),
+                                    .w(px(3.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(theme.text_on_accent),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child("Precision Telemetry"),
+                                    .w(px(3.0))
+                                    .h(px(13.0))
+                                    .rounded_full()
+                                    .bg(theme.text_on_accent),
+                            )
+                            .child(
+                                div()
+                                    .w(px(3.0))
+                                    .h(px(9.0))
+                                    .rounded_full()
+                                    .bg(theme.text_on_accent),
                             ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child("HardwareScope"),
                     ),
             )
+            .child(
+                div()
+                    .w(px(7.0))
+                    .h(px(7.0))
+                    .rounded_full()
+                    .bg(theme.status_normal)
+                    .flex_none(),
+            );
+
+        let nav_section = |heading: &'static str, routes: &'static [NavRoute]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .pb(px(4.0))
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child(heading),
+                )
+                .children(routes.iter().copied().map(|route| {
+                    let is_active = route == active_route;
+                    let indicator_color = if is_active {
+                        route_accent(route, &theme)
+                    } else {
+                        Rgba {
+                            a: 0.45,
+                            ..theme.text_muted
+                        }
+                    };
+
+                    let mut item = div()
+                        .id(("nav-route", route as usize))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .pr_2()
+                        .pl(px(2.0))
+                        .py(px(6.0))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(if is_active {
+                            theme.bg_active
+                        } else {
+                            theme.bg_sidebar
+                        })
+                        .hover(move |s| s.bg(theme.bg_hover))
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            this.navigate(route, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(9.0))
+                                .min_w(px(0.0))
+                                .child(
+                                    div()
+                                        .w(px(3.0))
+                                        .h(px(14.0))
+                                        .rounded_full()
+                                        .bg(if is_active {
+                                            theme.accent
+                                        } else {
+                                            Rgba {
+                                                a: 0.0,
+                                                ..theme.accent
+                                            }
+                                        })
+                                        .flex_none(),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(indicator_color)
+                                        .flex_none(),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(if is_active {
+                                            FontWeight::MEDIUM
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(if is_active {
+                                            theme.text_primary
+                                        } else {
+                                            theme.text_secondary
+                                        })
+                                        .truncate()
+                                        .child(sidebar_label(route)),
+                                ),
+                        );
+
+                    if route == NavRoute::Storage {
+                        if let Some(alert) = storage_alert {
+                            let (dot_color, _) = theme.health_colors(alert);
+                            item = item.child(
+                                div()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(dot_color)
+                                    .flex_none(),
+                            );
+                        }
+                    } else if route == NavRoute::Sensors && degraded_count > 0 {
+                        item = item.child(
+                            div()
+                                .px(px(5.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(theme.status_attention_bg)
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.status_attention)
+                                .flex_none()
+                                .child(format!("{degraded_count}")),
+                        );
+                    }
+
+                    item
+                }))
+        };
+
+        let nav_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .child(nav_section("MONITOR", NAV_MONITOR))
+            .child(nav_section("ANALYSIS", NAV_ANALYSIS))
+            .child(nav_section("SYSTEM", NAV_SYSTEM));
+
+        let sidebar_footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py(px(10.0))
+            .border_t_1()
+            .border_color(theme.border)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .px_2()
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .bg(theme.bg_surface_alt)
                     .child(
                         div()
                             .w(px(6.0))
@@ -304,169 +500,32 @@ impl Render for HardwareScopeApp {
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .truncate()
-                            .child(last_sample_label),
-                    ),
-            );
-
-        let nav_list = div().flex().flex_col().flex_1().gap(px(2.0)).children(
-            NavRoute::ALL.iter().copied().map(|route| {
-                let is_active = route == active_route;
-                let mut item = div()
-                    .id(("nav-route", route as usize))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2()
-                    .py(px(7.0))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(if is_active {
-                        theme.bg_active
-                    } else {
-                        theme.bg_sidebar
-                    })
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_click(cx.listener(move |this, _ev, _window, cx| {
-                        this.navigate(route, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w(px(0.0))
-                            .child(
-                                div()
-                                    .w(px(3.0))
-                                    .h(px(16.0))
-                                    .rounded_full()
-                                    .bg(if is_active {
-                                        theme.accent
-                                    } else {
-                                        theme.bg_sidebar
-                                    })
-                                    .flex_none(),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .w(px(30.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if is_active {
-                                        theme.accent
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .flex_none()
-                                    .child(route.short_tag()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(if is_active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_active {
-                                        theme.text_primary
-                                    } else {
-                                        theme.text_secondary
-                                    })
-                                    .truncate()
-                                    .child(route.label()),
-                            ),
-                    );
-
-                if route == NavRoute::Storage {
-                    if let Some(alert) = storage_alert {
-                        let (dot_color, _) = theme.health_colors(alert);
-                        item = item.child(
-                            div()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded_full()
-                                .bg(dot_color)
-                                .flex_none(),
-                        );
-                    }
-                } else if route == NavRoute::Sensors && degraded_count > 0 {
-                    item = item.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded_full()
-                            .bg(theme.status_attention_bg)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.status_attention)
-                            .flex_none()
-                            .child(format!("{degraded_count}")),
-                    );
-                }
-
-                item
-            }),
-        );
-
-        let sidebar_footer = div()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .p_3()
-            .mt_2()
-            .rounded_md()
-            .bg(theme.bg_surface_alt)
-            .border_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .w(px(7.0))
-                            .h(px(7.0))
-                            .rounded_full()
-                            .bg(theme.status_normal)
-                            .flex_none(),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
                             .child("Local SQLite · Offline"),
                     ),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(10.0))
                     .text_color(theme.text_muted)
-                    .child("Zero cloud · Pure-Rust GPUI"),
+                    .child(last_sample_label),
             );
 
         let sidebar = div()
             .flex()
             .flex_col()
-            .w(px(232.0))
+            .w(px(216.0))
             .flex_none()
             .h_full()
             .bg(theme.bg_sidebar)
             .border_r_1()
             .border_color(theme.border)
-            .p_3()
-            .gap_1()
             .child(sidebar_header)
-            .child(nav_list)
+            .child(nav_body)
             .child(sidebar_footer);
 
-        // Topbar: route title + 5 ViewProfile pills + action buttons
+        // Compact segmented ViewProfile track
         let profile_switcher = div()
             .flex()
             .items_center()
@@ -485,26 +544,26 @@ impl Render for HardwareScopeApp {
                         let is_active = profile == active_profile;
                         div()
                             .id(("profile-pill", idx))
-                            .px_2()
-                            .py(px(4.0))
+                            .px(px(8.0))
+                            .py(px(3.0))
                             .rounded_sm()
                             .cursor_pointer()
                             .bg(if is_active {
-                                theme.accent_subtle
+                                theme.bg_surface
                             } else {
                                 theme.bg_app
                             })
                             .hover(move |s| s.bg(theme.bg_hover))
-                            .text_xs()
+                            .text_size(px(11.0))
                             .font_weight(if is_active {
-                                FontWeight::SEMIBOLD
+                                FontWeight::MEDIUM
                             } else {
                                 FontWeight::NORMAL
                             })
                             .text_color(if is_active {
-                                theme.accent
+                                theme.text_primary
                             } else {
-                                theme.text_secondary
+                                theme.text_muted
                             })
                             .whitespace_nowrap()
                             .child(*label)
@@ -514,34 +573,38 @@ impl Render for HardwareScopeApp {
                     }),
             );
 
+        // Sleek single-row 52px topbar
         let top_bar = div()
             .flex()
             .items_center()
             .justify_between()
-            .flex_wrap()
-            .gap_3()
+            .gap_4()
             .w_full()
-            .px_6()
-            .py_3()
+            .h(px(52.0))
+            .flex_none()
+            .px_5()
             .bg(theme.bg_surface)
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.0))
+                    .items_baseline()
+                    .gap_2()
+                    .min_w(px(0.0))
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
+                            .whitespace_nowrap()
                             .child(active_route.label()),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.text_muted)
+                            .truncate()
                             .child(active_route.subtitle()),
                     ),
             )
@@ -549,23 +612,38 @@ impl Render for HardwareScopeApp {
                 div()
                     .flex()
                     .items_center()
-                    .flex_wrap()
-                    .gap_2()
+                    .gap(px(6.0))
+                    .flex_none()
                     .child(profile_switcher)
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(theme.border).mx(px(2.0)))
                     .child(
                         div()
-                            .id("btn-toggle-theme")
-                            .px_3()
-                            .py(px(5.0))
+                            .id("btn-refresh-now")
+                            .px(px(9.0))
+                            .py(px(4.0))
                             .rounded_md()
                             .cursor_pointer()
-                            .bg(theme.bg_surface_alt)
-                            .border_1()
-                            .border_color(theme.border)
                             .hover(move |s| s.bg(theme.bg_hover))
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_primary)
+                            .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
+                            .child("Refresh")
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.refresh_now(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("btn-toggle-theme")
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.bg_hover))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_secondary)
                             .whitespace_nowrap()
                             .child(if theme.is_dark { "Light" } else { "Dark" })
                             .on_click(cx.listener(move |this, _ev, _window, cx| {
@@ -580,44 +658,18 @@ impl Render for HardwareScopeApp {
                     )
                     .child(
                         div()
-                            .id("btn-refresh-now")
-                            .px_3()
-                            .py(px(5.0))
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(theme.bg_surface_alt)
-                            .border_1()
-                            .border_color(theme.border)
-                            .hover(move |s| s.bg(theme.bg_hover))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_primary)
-                            .whitespace_nowrap()
-                            .child("Refresh Now")
-                            .on_click(cx.listener(|this, _ev, _window, cx| {
-                                this.refresh_now(cx);
-                            })),
-                    )
-                    .child(
-                        div()
                             .id("btn-toggle-widget")
                             .flex()
                             .items_center()
                             .gap(px(5.0))
-                            .px_3()
-                            .py(px(5.0))
+                            .px(px(9.0))
+                            .py(px(4.0))
                             .rounded_md()
                             .cursor_pointer()
                             .bg(if widget_is_open {
                                 theme.accent_subtle
                             } else {
-                                theme.bg_surface_alt
-                            })
-                            .border_1()
-                            .border_color(if widget_is_open {
-                                theme.accent
-                            } else {
-                                theme.border
+                                theme.bg_surface
                             })
                             .hover(move |s| s.bg(theme.bg_hover))
                             .text_xs()
@@ -625,17 +677,17 @@ impl Render for HardwareScopeApp {
                             .text_color(if widget_is_open {
                                 theme.accent
                             } else {
-                                theme.text_primary
+                                theme.text_secondary
                             })
                             .whitespace_nowrap()
-                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(
+                            .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(
                                 if widget_is_open {
                                     theme.accent
                                 } else {
                                     theme.text_muted
                                 },
                             ))
-                            .child("Mini Widget")
+                            .child("Widget")
                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                 this.toggle_mini_widget(cx);
                             })),
@@ -643,17 +695,17 @@ impl Render for HardwareScopeApp {
                     .child(
                         div()
                             .id("btn-open-export")
-                            .px_3()
-                            .py(px(5.0))
+                            .px(px(10.0))
+                            .py(px(4.0))
                             .rounded_md()
                             .cursor_pointer()
                             .bg(theme.accent)
                             .hover(move |s| s.bg(theme.accent_hover))
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_on_accent)
                             .whitespace_nowrap()
-                            .child("Export Report")
+                            .child("Export")
                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                 this.open_export_modal(cx);
                             })),
@@ -674,11 +726,11 @@ impl Render for HardwareScopeApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px_6()
+                    .px_5()
                     .py_2()
                     .bg(theme.status_warning_bg)
                     .border_b_1()
-                    .border_color(theme.status_warning)
+                    .border_color(theme.border)
                     .child(
                         div()
                             .text_xs()
@@ -708,7 +760,7 @@ impl Render for HardwareScopeApp {
             .flex_1()
             .size_full()
             .overflow_y_scroll()
-            .p_6()
+            .p_5()
             .child(page_content);
 
         main_col = main_col.child(scroll_content);

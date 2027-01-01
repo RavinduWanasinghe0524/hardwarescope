@@ -1,4 +1,4 @@
-//! Reusable status badges, availability pills, progress bars, headers, banners, and KV rows.
+//! Quiet, native-instrument UI primitives: micro status badges, progress bars, headers, callouts, and KV rows.
 
 use gpui::{div, prelude::*, px, relative, Div, FontWeight, Rgba, SharedString};
 
@@ -6,17 +6,17 @@ use crate::models::{Availability, HealthStatus, Severity};
 use crate::ui::components::formatters::unavailable_label;
 use crate::ui::theme::ThemePalette;
 
-/// Subtle translucent border derived from a semantic foreground accent color.
-fn pill_border(fg: Rgba) -> Rgba {
+/// Subtle translucent border derived from a semantic foreground color.
+fn subtle_border(fg: Rgba) -> Rgba {
     Rgba {
-        a: (fg.a * 0.35).min(0.4),
+        a: (fg.a * 0.22).min(0.24),
         ..fg
     }
 }
 
-/// Strictly 4-state health status badge (`Normal | Attention | Warning | Unknown`).
+/// Strictly 4-state health status micro-indicator (`Normal | Attention | Warning | Unknown`).
 ///
-/// ALWAYS pairs a colored circular dot with an explicit text label for accessibility.
+/// Always pairs a crisp 6px colored dot with an explicit text label on a quiet tinted pill.
 pub fn status_badge(status: HealthStatus, label: Option<&str>, theme: &ThemePalette) -> Div {
     let (fg, bg) = theme.health_colors(status);
     let text: SharedString = match label {
@@ -32,32 +32,32 @@ pub fn status_badge(status: HealthStatus, label: Option<&str>, theme: &ThemePale
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .px_2()
+        .gap(px(5.0))
+        .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
         .border_1()
-        .border_color(pill_border(fg))
+        .border_color(subtle_border(fg))
         .whitespace_nowrap()
         .child(
             div()
-                .w(px(7.0))
-                .h(px(7.0))
+                .w(px(6.0))
+                .h(px(6.0))
                 .rounded_full()
                 .bg(fg)
                 .flex_none(),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(fg)
                 .child(text),
         )
 }
 
-/// Severity badge (`Info | Attention | Warning | Critical`) pairing dot + text label.
+/// Quiet severity indicator (`Info | Attention | Warning | Critical`) pairing dot + label.
 pub fn severity_badge(severity: Severity, theme: &ThemePalette) -> Div {
     let (fg, bg) = theme.severity_colors(severity);
     let text = match severity {
@@ -70,87 +70,139 @@ pub fn severity_badge(severity: Severity, theme: &ThemePalette) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .px_2()
+        .gap(px(5.0))
+        .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
         .border_1()
-        .border_color(pill_border(fg))
+        .border_color(subtle_border(fg))
         .whitespace_nowrap()
         .child(
             div()
-                .w(px(6.0))
-                .h(px(6.0))
+                .w(px(5.0))
+                .h(px(5.0))
                 .rounded_full()
                 .bg(fg)
                 .flex_none(),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(fg)
                 .child(text),
         )
 }
 
-/// Availability and provenance pill (`Live · NVML`, `Unsupported`, `Admin required`, `Error`).
+/// Quiet provenance and availability metadata indicator.
+///
+/// Intentionally understated (plain muted metadata text + tiny 5px dot rather than loud bordered boxes)
+/// so dense telemetry cards stay calm and scannable.
 pub fn availability_pill(avail: Availability, source: Option<&str>, theme: &ThemePalette) -> Div {
-    let (fg, bg) = theme.availability_colors(avail);
-    let state_text = match avail {
-        Availability::Available => "Live",
-        other => unavailable_label(other),
-    };
-    let text: SharedString = match source.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(src) => format!("{state_text} · {src}").into(),
-        None => state_text.into(),
-    };
+    let src_clean = source.map(str::trim).filter(|s| !s.is_empty());
 
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px_2()
-        .py(px(2.0))
-        .rounded_sm()
-        .bg(bg)
-        .border_1()
-        .border_color(pill_border(fg))
-        .whitespace_nowrap()
-        .child(
+    match avail {
+        Availability::Available => {
+            let label: SharedString = match src_clean {
+                Some(src) => src.to_string().into(),
+                None => "Live".into(),
+            };
             div()
-                .w(px(6.0))
-                .h(px(6.0))
-                .rounded_full()
-                .bg(fg)
-                .flex_none(),
-        )
-        .child(
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded_full()
+                        .bg(theme.status_normal)
+                        .flex_none(),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child(label),
+                )
+        }
+        Availability::Unavailable | Availability::Unsupported => {
+            let state_text = unavailable_label(avail);
+            let label: SharedString = match src_clean {
+                Some(src) => format!("{state_text} · {src}").into(),
+                None => state_text.into(),
+            };
             div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .child(text),
-        )
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded_full()
+                        .bg(theme.text_muted)
+                        .flex_none(),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child(label),
+                )
+        }
+        Availability::PermissionRequired | Availability::Error => {
+            let (fg, bg) = theme.availability_colors(avail);
+            let state_text = unavailable_label(avail);
+            let label: SharedString = match src_clean {
+                Some(src) => format!("{state_text} · {src}").into(),
+                None => state_text.into(),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded_sm()
+                .bg(bg)
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded_full()
+                        .bg(fg)
+                        .flex_none(),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .child(label),
+                )
+        }
+    }
 }
 
-/// Precision horizontal progress bar with clamped `0..=100` fill.
+/// Sleek thin horizontal progress bar with clamped `0..=100` smooth fill.
 pub fn progress_bar(pct: f64, color: Rgba, height_px: f32, theme: &ThemePalette) -> Div {
     let clamped = if pct.is_finite() {
         pct.clamp(0.0, 100.0)
     } else {
         0.0
     };
-    let height = height_px.max(3.0);
+    let height = height_px.clamp(3.0, 12.0);
 
     let mut track = div()
         .w_full()
         .h(px(height))
         .rounded_full()
         .bg(theme.bg_surface_alt)
-        .border_1()
-        .border_color(theme.border)
         .overflow_hidden();
 
     if clamped > 0.0 {
@@ -166,7 +218,7 @@ pub fn progress_bar(pct: f64, color: Rgba, height_px: f32, theme: &ThemePalette)
     track
 }
 
-/// Section title + subtitle header block used to structure dashboard pages.
+/// Clean typographic section header block.
 pub fn section_header(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
@@ -177,7 +229,7 @@ pub fn section_header(
 
     let mut container = div().flex().flex_col().gap(px(2.0)).child(
         div()
-            .text_base()
+            .text_size(px(14.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_primary)
             .child(title_str),
@@ -187,7 +239,7 @@ pub fn section_header(
         container = container.child(
             div()
                 .text_xs()
-                .text_color(theme.text_secondary)
+                .text_color(theme.text_muted)
                 .child(subtitle_str),
         );
     }
@@ -195,7 +247,7 @@ pub fn section_header(
     container
 }
 
-/// Accent-bordered informational or disclaimer banner.
+/// Subtle left-accented callout strip (compact, non-intrusive, native feel).
 pub fn info_banner(
     title: impl Into<SharedString>,
     body: impl Into<SharedString>,
@@ -211,15 +263,16 @@ pub fn info_banner(
         .items_start()
         .gap_3()
         .w_full()
-        .p_3()
-        .rounded_lg()
+        .px_3()
+        .py(px(9.0))
+        .rounded_md()
         .bg(bg)
         .border_1()
-        .border_color(pill_border(accent))
+        .border_color(subtle_border(accent))
         .child(
             div()
                 .w(px(3.0))
-                .min_h(px(28.0))
+                .min_h(px(22.0))
                 .rounded_full()
                 .bg(accent)
                 .flex_none(),
@@ -232,9 +285,9 @@ pub fn info_banner(
                 .flex_1()
                 .child(
                     div()
-                        .text_sm()
+                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(accent)
+                        .text_color(theme.text_primary)
                         .child(title_str),
                 )
                 .child(
@@ -246,7 +299,34 @@ pub fn info_banner(
         )
 }
 
-/// Two-column key-value telemetry detail row with bottom hairline divider.
+/// Compact inline label/value readout helper for dense horizontal telemetry strips.
+pub fn stat_pill_inline(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    value_color: Rgba,
+    theme: &ThemePalette,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .whitespace_nowrap()
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(value_color)
+                .child(value.into()),
+        )
+}
+
+/// Crisp two-column key-value row with hairline divider.
 pub fn kv_row(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
@@ -258,7 +338,7 @@ pub fn kv_row(
         .justify_between()
         .gap_4()
         .w_full()
-        .py(px(6.0))
+        .py(px(7.0))
         .border_b_1()
         .border_color(theme.border)
         .child(
